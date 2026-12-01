@@ -1,0 +1,239 @@
+{
+  "name": "testlens",
+  "displayName": "TestLens",
+  "description": "Which tests run the code you are reading; run, debug or trace one of them there, read its calls as worked examples beside the code, open the documentation of what it uses for the installed versions, and type hints proposed from what the tests pass it.",
+  "version": "0.5.1",
+  "publisher": "local",
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Testing",
+    "Debuggers"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onLanguage:python",
+    "onCommand:testlens.index",
+    "onCommand:testlens.testsHere",
+    "onCommand:testlens.traceHere",
+    "onCommand:testlens.clearInline",
+    "onCommand:testlens.openDocs",
+    "onCommand:testlens.proposeTypes",
+    "onCommand:testlens.proposeTypesFile",
+    "onCommand:testlens.reviewTypes",
+    "onCommand:testlens.clearTypes",
+    "onCommand:testlens.reindexHere",
+    "onCommand:testlens.reindexFile",
+    "onCommand:testlens.whatItCalls",
+    "onCommand:testlens.showLog"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "testlens.index",
+        "title": "TestLens: Index tests (run them all, recording which lines each runs)"
+      },
+      {
+        "command": "testlens.reindexHere",
+        "title": "TestLens: Reindex this function (its tests, and new or changed ones)"
+      },
+      {
+        "command": "testlens.reindexFile",
+        "title": "TestLens: Reindex this file (its tests, and new or changed ones)"
+      },
+      {
+        "command": "testlens.testsHere",
+        "title": "TestLens: Tests that run this code"
+      },
+      {
+        "command": "testlens.traceHere",
+        "title": "TestLens: Trace this code through its tests"
+      },
+      {
+        "command": "testlens.whatItCalls",
+        "title": "TestLens: What this function calls (with the docs of each)"
+      },
+      {
+        "command": "testlens.openDocs",
+        "title": "TestLens: Open the documentation of this name"
+      },
+      {
+        "command": "testlens.proposeTypes",
+        "title": "TestLens: Propose type hints for this function, from its tests"
+      },
+      {
+        "command": "testlens.proposeTypesFile",
+        "title": "TestLens: Propose type hints for this file, from its tests"
+      },
+      {
+        "command": "testlens.reviewTypes",
+        "title": "TestLens: Review the proposed type hints"
+      },
+      {
+        "command": "testlens.clearTypes",
+        "title": "TestLens: Clear the proposed type hints"
+      },
+      {
+        "command": "testlens.clearInline",
+        "title": "TestLens: Clear the values shown in the editor"
+      },
+      {
+        "command": "testlens.showLog",
+        "title": "TestLens: Show the log"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "testlens.testsHere",
+        "key": "ctrl+alt+t",
+        "mac": "cmd+alt+t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "testlens.traceHere",
+        "key": "ctrl+alt+shift+t",
+        "mac": "cmd+alt+shift+t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "testlens.clearInline",
+        "key": "escape",
+        "when": "editorTextFocus && testlens.inlineShown && !suggestWidgetVisible && !findWidgetVisible && !inSnippetMode"
+      },
+      {
+        "command": "testlens.openDocs",
+        "key": "ctrl+alt+d",
+        "mac": "cmd+alt+d",
+        "when": "editorTextFocus"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "testlens.testsHere",
+          "when": "testlens.supported",
+          "group": "testlens@1"
+        },
+        {
+          "command": "testlens.traceHere",
+          "when": "testlens.supported",
+          "group": "testlens@2"
+        },
+        {
+          "command": "testlens.whatItCalls",
+          "when": "testlens.supported",
+          "group": "testlens@2"
+        },
+        {
+          "command": "testlens.openDocs",
+          "when": "testlens.supported",
+          "group": "testlens@3"
+        },
+        {
+          "command": "testlens.proposeTypes",
+          "when": "testlens.supported",
+          "group": "testlens@4"
+        },
+        {
+          "command": "testlens.reindexHere",
+          "when": "testlens.supported",
+          "group": "testlens@5"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "TestLens",
+      "properties": {
+        "testlens.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Above each function, how many tests run it, with links to pick one or trace them all."
+        },
+        "testlens.hover": {
+          "type": "boolean",
+          "default": true,
+          "description": "In a line's hover, how many tests run it."
+        },
+        "testlens.trace.maxTests": {
+          "type": "number",
+          "default": 25,
+          "description": "Tracing all the tests through some code runs at most this many (those running most of its lines first)."
+        },
+        "testlens.trace.maxCalls": {
+          "type": "number",
+          "default": 20,
+          "description": "Calls recorded per test."
+        },
+        "testlens.trace.maxSteps": {
+          "type": "number",
+          "default": 300,
+          "description": "Lines recorded per call."
+        },
+        "testlens.python.interpreter": {
+          "type": "string",
+          "default": "",
+          "description": "The Python that runs the tests. Empty: the interpreter selected in the Python extension, else .venv/bin/python, else python3. It needs pytest, and coverage for indexing."
+        },
+        "testlens.python.pytestArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "More pytest arguments, for indexing, tracing, running and debugging alike: for example --doctest-modules, or the folder holding the tests. The project's own pytest configuration applies too."
+        },
+        "testlens.python.cwd": {
+          "type": "string",
+          "default": "",
+          "description": "The folder pytest is started in for indexing, relative to the workspace folder. Empty: the workspace folder. Later runs start in the rootdir pytest chose then."
+        },
+        "testlens.docs.openIn": {
+          "type": "string",
+          "enum": [
+            "beside",
+            "browser"
+          ],
+          "default": "beside",
+          "enumDescriptions": [
+            "In VS Code's Simple Browser beside the code (a site that forbids being framed opens in the web browser)",
+            "In the web browser"
+          ],
+          "description": "Where documentation pages open."
+        },
+        "testlens.docs.hoverLink": {
+          "type": "boolean",
+          "default": true,
+          "description": "In a name's hover, a link to its documentation."
+        },
+        "testlens.docs.sites": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": [
+              "string",
+              "array"
+            ]
+          },
+          "markdownDescription": "Docs sites to try first, by top-level module: `{\"mypkg\": \"https://mypkg.readthedocs.io/en/{version}/\"}`. `{version}` is the installed version, `{mm}` its major.minor. A site must publish `objects.inv` (Sphinx, or MkDocs with mkdocstrings)."
+        },
+        "testlens.docs.cacheDays": {
+          "type": "number",
+          "default": 30,
+          "description": "Days a site's docs index is kept before it is fetched again."
+        },
+        "testlens.types.maxTests": {
+          "type": "number",
+          "default": 200,
+          "description": "Tests run to observe the types of a function or file (those running the most of it first)."
+        },
+        "testlens.debug.justMyCode": {
+          "type": "boolean",
+          "default": true,
+          "description": "Debugging steps through this project's code only, not into libraries or pytest's own code (false: into everything)."
+        }
+      }
+    }
+  }
+}

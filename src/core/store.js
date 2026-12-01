@@ -1,0 +1,130 @@
+/* The indexes (which tests run which lines), one per workspace folder and adapter, as the adapters write them:
+
+     {"version": 1, "adapter", "root", "rundir", "created": unix seconds, "exit",
+      "tests": [{"id", "outcome": "passed" | "failed" | "skipped", "duration"}],
+      "files": {absolute real path: {"sha1": of the file when indexed, "lines": {"12": [test index, ...]}}}}
+
+   Nothing here knows a language. */
+"use strict";
+var fs = require("fs"), path = require("path"), crypto = require("crypto");
+
+function Store(dir) {
+  this.dir = dir;
+  this.cache = {};
+}
+
+Store.prototype.path = function (folderPath, adapterId) {
+  var h = crypto.createHash("sha1").update(folderPath).digest("hex").slice(0, 12);
+  return path.join(this.dir, "index-" + adapterId + "-" + h + ".json");
+};
+
+/* The index, or null if there is none yet; re-read when the file changes. */
+Store.prototype.get = function (folderPath, adapterId) {
+  var p = this.path(folderPath, adapterId), st;
+  try { st = fs.statSync(p); } catch (e) { return null; }
+  var c = this.cache[p];
+  if (c && c.mtime === st.mtimeMs) return c.index;
+  var index = JSON.parse(fs.readFileSync(p, "utf8"));
+  this.cache[p] = { mtime: st.mtimeMs, index: index };
+  return index;
+};
+
+function real(p) {
+  try { return fs.realpathSync(p); } catch (e) { return p; }
+}
+
+function sha1(text) {
+  return crypto.createHash("sha1").update(text, "utf8").digest("hex");
+}
+
+/* Replace the stored index (after a merge). */
+Store.prototype.save = function (folderPath, adapterId, index) {
+  var p = this.path(folderPath, adapterId), tmp = p + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(index));
+  fs.renameSync(tmp, p);
+  delete this.cache[p];
+  return this.get(folderPath, adapterId);
+};
+
+/* A partial index (some tests run again: "ran", out of all those "collected") merged into the full one.
+   - A test that ran has its lines replaced everywhere, and its outcome; a new test is added.
+   - A test no longer collected is gone, unless it is in a file whose collection failed ("broken").
+   - Every other test keeps the lines it had.
+   - A file takes the partial index's sha1 only if every test running any of its lines ran again; otherwise some of
+     its lines still belong to the text indexed before, and it stays marked as changed since. */
+function merge(old, part) {
+  var ran = Object.create(null), collected = Object.create(null);
+  part.ran.forEach(function (id) { ran[id] = true; });
+  part.collected.forEach(function (id) { collected[id] = true; });
+  var broken = part.broken || [];
+  function gone(id) {
+    if (collected[id] || ran[id]) return false;
+    return !broken.some(function (b) { return b === "" || b === "." || id === b || id.indexOf(b + "::") === 0; });
+  }
+  var tests = [], at = Object.create(null);
+  function add(t) { at[t.id] = tests.length; tests.push({ id: t.id, outcome: t.outcome, duration: t.duration }); }
+  old.tests.forEach(function (t) { if (!gone(t.id)) add(t); });
+  part.tests.forEach(function (t) {
+    if (t.id in at) { tests[at[t.id]].outcome = t.outcome; tests[at[t.id]].duration = t.duration; } else add(t);
+  });
+  var files = {};
+  Object.keys(old.files).forEach(function (f) {
+    var lines = {}, kept = false, olds = {};
+    Object.keys(old.files[f].lines).forEach(function (l) {
+      var ids = old.files[f].lines[l].map(function (i) { return old.tests[i].id; }).filter(function (id) { return !gone(id); });
+      ids.forEach(function (id) { olds[id] = true; });
+      var keep = ids.filter(function (id) { return !ran[id]; }).map(function (id) { return at[id]; });
+      if (keep.length) { lines[l] = keep; kept = true; }
+    });
+    var p = part.files[f];
+    var fresh = p && Object.keys(olds).every(function (id) { return ran[id]; });
+    if (kept || p) files[f] = { sha1: fresh ? p.sha1 : old.files[f].sha1, lines: lines };
+  });
+  Object.keys(part.files).forEach(function (f) {
+    var entry = files[f] = files[f] || { sha1: part.files[f].sha1, lines: {} };
+    Object.keys(part.files[f].lines).forEach(function (l) {
+      var ids = part.files[f].lines[l].map(function (i) { return at[part.tests[i].id]; });
+      entry.lines[l] = (entry.lines[l] || []).concat(ids).filter(function (x, i, a) { return a.indexOf(x) === i; }).sort(function (a, b) { return a - b; });
+    });
+  });
+  return {
+    version: old.version, adapter: old.adapter, python: part.python || old.python, sysPath: (old.sysPath || []).concat((part.sysPath || []).filter(function (p) { return (old.sysPath || []).indexOf(p) < 0; })), root: part.root || old.root, rundir: part.rundir || old.rundir,
+    created: old.created, updated: Date.now() / 1000, exit: part.exit, tests: tests, files: files
+  };
+}
+
+/* The tests running any of lines start..end (1-based, inclusive) of a file: [{index, test, lines: the lines in the
+   range it runs}], those running more of them first, then failing ones first, then by id. */
+function testsFor(index, file, start, end) {
+  var entry = index && index.files[real(file)];
+  if (!entry) return [];
+  var by = {};
+  for (var line = start; line <= end; line++) {
+    var ids = entry.lines[String(line)];
+    if (!ids) continue;
+    ids.forEach(function (i) { (by[i] = by[i] || []).push(line); });
+  }
+  return Object.keys(by).map(function (i) {
+    return { index: +i, test: index.tests[+i], lines: by[i] };
+  }).sort(function (a, b) {
+    return (b.lines.length - a.lines.length) ||
+      ((b.test.outcome === "failed") - (a.test.outcome === "failed")) ||
+      (a.test.id < b.test.id ? -1 : a.test.id > b.test.id ? 1 : 0);
+  });
+}
+
+/* The lines of a range that some test runs (how much of it the tests reach). */
+function linesRun(index, file, start, end) {
+  var entry = index && index.files[real(file)], n = 0;
+  if (!entry) return 0;
+  for (var line = start; line <= end; line++) if (entry.lines[String(line)]) n++;
+  return n;
+}
+
+/* Has the file changed since it was indexed (so the index's line numbers may be off)? Unknown files are not stale. */
+function stale(index, file, text) {
+  var entry = index && index.files[real(file)];
+  return !!entry && entry.sha1 !== sha1(text);
+}
+
+module.exports = { Store: Store, merge: merge, testsFor: testsFor, linesRun: linesRun, stale: stale, real: real, sha1: sha1 };
