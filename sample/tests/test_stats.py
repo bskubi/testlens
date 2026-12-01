@@ -8,6 +8,7 @@ def test_minmax(values, expected):
     assert normalize(values) == expected
 
 
+@pytest.mark.example
 def test_zscore():
     out = normalize([1.0, 2.0, 3.0], method="zscore")
     assert out[1] == 0.0 and out[0] == -out[2]
@@ -18,6 +19,7 @@ def test_zscore_constant():
     assert normalize([4, 4, 4], method="zscore") == [0.0, 0.0, 0.0]
 
 
+@pytest.mark.example
 def test_unknown_method():
     with pytest.raises(ValueError):
         normalize([1, 2], method="rank")

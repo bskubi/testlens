@@ -39,7 +39,7 @@ import threading
 import time
 import types
 
-from _testlens_common import fix_path, need, neutral_args, write_json
+from _testlens_common import MARKERS, fix_path, need, neutral_args, write_json
 
 COMPREHENSIONS = {"<listcomp>", "<dictcomp>", "<setcomp>", "<genexpr>"}
 SKIP = COMPREHENSIONS | {"<module>"}
@@ -631,7 +631,7 @@ def main() -> int:
 
     began = time.time()
     code = pytest.main([*spec["tests"], *neutral_args(), "-p", "no:cacheprovider", "-q", *spec.get("pytestArgs", [])],
-                       plugins=[Plugin()])
+                       plugins=[Plugin(), MARKERS])
     if types_mode:
         write_json(out, {"version": 1, "mode": "types", "language": "python", "runtime": sys.version.split()[0],
                          "python": sys.executable, "elsewhere": sorted(tracer.elsewhere), "diagnostics": diagnostics(),

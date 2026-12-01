@@ -172,10 +172,11 @@ function make(opts) {
         return fn({ report: function () {} }, { isCancellationRequested: false, onCancellationRequested: function () { return disposable(); } });
       },
       createQuickPick: function () {
-        var acc = [], btn = [], hide = [];
+        var acc = [], btn = [], hide = [], active = [];
         var qp = {
           items: [], selectedItems: [], shown: false,
-          onDidAccept: listener(acc), onDidTriggerItemButton: listener(btn), onDidHide: listener(hide),
+          onDidAccept: listener(acc), onDidTriggerItemButton: listener(btn), onDidHide: listener(hide), onDidChangeActive: listener(active),
+          activate: function (item) { qp.activeItems = [item]; active.forEach(function (f) { f([item]); }); },
           show: function () { qp.shown = true; }, hide: function () { qp.shown = false; hide.forEach(function (f) { f(); }); }, dispose: function () {},
           accept: function (item) { qp.selectedItems = [item]; acc.forEach(function (f) { f(); }); },
           button: function (item, act) { btn.forEach(function (f) { f({ item: item, button: item.buttons.filter(function (b) { return b.act === act; })[0] }); }); }

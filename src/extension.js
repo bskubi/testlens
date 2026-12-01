@@ -11,6 +11,9 @@
       trace panel, everything the traced code called, with each one's documentation.
    6. Types: annotations proposed from the types the tests passed and got back, as inlay hints to double-click and
       as one refactoring to review (hints.js).
+   7. Examples: tests written to show a reader how the code works (marked as examples; doctests too) are listed
+      first; and a function's outcomes (each way a call of it can end, and branches that do something of their
+      own) each with the examples that reach it, so the ones with none show.
 
    Nothing in this file knows a language: that is the adapters' (adapters/index.js). */
 "use strict";
@@ -26,6 +29,8 @@ var Hints = require("./core/hints").Hints;
 var log, theStore, inline, view, callsView, lensEvents, statusItem, docs, hints;
 var lastUses = {};       /* file -> the uses of its latest trace, for finding the docs of names the editor cannot resolve */
 var running = {};
+var outcomeCache = {};   /* file -> {sha1, result}: the outcomes of its functions, for the text they were found in */
+var outcomeLine = null;  /* the decoration marking the outcome active in the outcomes picker */
 
 function activate(context) {
   log = vscode.window.createOutputChannel("TestLens");
@@ -58,10 +63,14 @@ function activate(context) {
   adapters.all.forEach(function (a) { languages = languages.concat(a.languages); });
   var selector = languages.map(function (l) { return { language: l, scheme: "file" }; });
 
+  outcomeLine = vscode.window.createTextEditorDecorationType({
+    isWholeLine: true, backgroundColor: new vscode.ThemeColor("editor.rangeHighlightBackground")
+  });
   context.subscriptions.push(
-    log, inline, lensEvents, statusItem,
+    log, inline, lensEvents, statusItem, outcomeLine,
     vscode.commands.registerCommand("testlens.index", function () { return indexCommand(); }),
     vscode.commands.registerCommand("testlens.testsHere", function (arg) { return testsHere(arg); }),
+    vscode.commands.registerCommand("testlens.outcomesHere", function (arg) { return outcomesHere(arg); }),
     vscode.commands.registerCommand("testlens.reindexHere", function (arg) { return reindexHere(arg, false); }),
     vscode.commands.registerCommand("testlens.reindexFile", function () { return reindexHere(null, true); }),
     vscode.commands.registerCommand("testlens.traceHere", function (arg, ids) { return traceHere(arg, ids); }),
@@ -281,18 +290,35 @@ async function provideCodeLenses(doc) {
   if (!vscode.workspace.getConfiguration("testlens", doc.uri).get("codeLens")) return [];
   var c = contextFor(doc);
   if (!c || !c.index) return [];
+  var conf = vscode.workspace.getConfiguration("testlens", doc.uri), doctests = conf.get("examples.doctests") !== false;
   var isStale = store.stale(c.index, doc.uri.fsPath, doc.getText());
+  var found = !isStale && conf.get("examples.outcomes") !== false ? await outcomesOfFile(c, doc) : null;
   var lenses = [];
   (await functionsOf(doc)).forEach(function (f) {
     var tests = store.testsFor(c.index, doc.uri.fsPath, f.start, f.end);
     var range = new vscode.Range(f.start - 1, 0, f.start - 1, 0);
     var arg = { uri: doc.uri.toString(), start: f.start, end: f.end, name: f.name };
     var failing = tests.filter(function (t) { return t.test.outcome === "failed"; }).length;
+    var examples = tests.filter(function (t) { return store.isExample(t.test, doctests); }).length;
     var title = tests.length
-      ? "$(beaker) " + tests.length + " test" + (tests.length === 1 ? "" : "s") + (failing ? " (" + failing + " failing)" : "")
+      ? (examples ? "$(lightbulb) " + examples + " example" + (examples === 1 ? "" : "s") + " · " : "") +
+        "$(beaker) " + tests.length + " test" + (tests.length === 1 ? "" : "s") + (failing ? " (" + failing + " failing)" : "")
       : "$(circle-slash) no test runs this";
     lenses.push(new vscode.CodeLens(range, { title: title, command: "testlens.testsHere", arguments: [arg],
-      tooltip: tests.length ? "Pick a test that runs " + f.name + " to trace, debug or run" : "Reindex it if tests were added" }));
+      tooltip: tests.length ? "Pick a test that runs " + f.name + " to trace, debug or run" + (examples ? " (examples first)" : "") : "Reindex it if tests were added" }));
+    var fo = found && tests.length ? functionAt(found, f.start, f.end) : null;
+    if (fo && fo.outcomes.length > 1) {
+      var rows = outcomeRows(c.index, doc.uri.fsPath, fo, doctests);
+      var shown = rows.filter(function (r) { return r.examples && r.examples.length; }).length;
+      var unknown = rows.some(function (r) { return !r.tests; });
+      lenses.push(new vscode.CodeLens(range, {
+        title: unknown ? "$(list-tree) " + rows.length + " outcomes" : shown === rows.length ? "$(lightbulb) all " + rows.length + " outcomes have an example"
+          : "$(list-tree) " + shown + " of " + rows.length + " outcomes have an example",
+        command: "testlens.outcomesHere", arguments: [arg],
+        tooltip: "The ways a call of " + f.name + " can end, and its branches that do something of their own, each with the examples that reach it" +
+          (unknown ? ". Index the tests again to see which tests take each branch." : "")
+      }));
+    }
     if (tests.length) {
       lenses.push(new vscode.CodeLens(range, { title: "$(pulse) trace", command: "testlens.traceHere", arguments: [arg],
         tooltip: "Run these tests recording every call of " + f.name + ", and show the calls as worked examples" }));
@@ -332,7 +358,9 @@ async function provideHover(doc, pos) {
   var tests = c.index && conf.get("hover") ? store.testsFor(c.index, doc.uri.fsPath, line, line) : [];
   if (tests.length) {
     var arg = encodeURIComponent(JSON.stringify([{ uri: doc.uri.toString(), start: line, end: line }]));
-    parts.push(tests.length + " test" + (tests.length === 1 ? " runs" : "s run") + " this line: " +
+    var ex = tests.filter(function (t) { return store.isExample(t.test, conf.get("examples.doctests") !== false); }).length;
+    parts.push(tests.length + " test" + (tests.length === 1 ? " runs" : "s run") + " this line" +
+      (ex ? " (" + (ex === tests.length ? (ex === 1 ? "an example" : "all examples") : ex + (ex === 1 ? " is an example" : " are examples")) + ")" : "") + ": " +
       "[pick one](command:testlens.testsHere?" + arg + ") · [trace this line](command:testlens.traceHere?" + arg + ")");
   }
   if (!parts.length) return null;
@@ -379,19 +407,33 @@ async function testsHere(arg) {
     if (b) buildIndex(c.folder, c.adapter);
     return;
   }
+  var doctests = vscode.workspace.getConfiguration("testlens", target.doc.uri).get("examples.doctests") !== false;
+  var examples = tests.filter(function (t) { return store.isExample(t.test, doctests); });
+  var others = tests.filter(function (t) { return !store.isExample(t.test, doctests); });
   var qp = vscode.window.createQuickPick();
   qp.title = "Tests that run " + describe(target) + (store.stale(index, file, target.doc.getText()) ? "   (the file changed since indexing: lines may be off)" : "");
   qp.placeholder = "Enter: trace the test and show its calls as worked examples · buttons: debug here, run, go to the test";
   qp.matchOnDetail = true;
-  var traceAll = { label: "$(pulse) Trace all " + tests.length, description: "run them recording every call of this code", all: true };
-  qp.items = [traceAll, { label: "one test", kind: vscode.QuickPickItemKind.Separator }]
-    .concat(tests.map(function (t) {
-      return {
-        label: outcomeIcon(t.test.outcome) + " " + shortId(t.test.id),
-        description: t.lines.length + " of " + reached + " lines run here · " + Math.round(t.test.duration * 1000) + " ms",
-        detail: t.test.id, id: t.test.id, buttons: buttons()
-      };
-    }));
+  function item(t) {
+    return {
+      label: outcomeIcon(t.test.outcome) + " " + shortId(t.test.id),
+      description: t.lines.length + " of " + reached + " lines run here · " + Math.round(t.test.duration * 1000) + " ms",
+      detail: t.test.id, id: t.test.id, buttons: buttons()
+    };
+  }
+  var items = [{ label: "$(pulse) Trace all " + tests.length, description: "run them recording every call of this code", all: true }];
+  if (examples.length && others.length) {
+    items.push({ label: "$(lightbulb) Trace the " + (examples.length === 1 ? "example" : examples.length + " examples"),
+      description: "only the tests written to show how this code works", ids: examples.map(function (t) { return t.test.id; }) });
+  }
+  if (examples.length) {
+    items.push({ label: examples.length === 1 ? "example" : "examples", kind: vscode.QuickPickItemKind.Separator });
+    items = items.concat(examples.map(item));
+    if (others.length) items.push({ label: "other tests", kind: vscode.QuickPickItemKind.Separator });
+  } else {
+    items.push({ label: "one test", kind: vscode.QuickPickItemKind.Separator });
+  }
+  qp.items = items.concat(others.map(item));
   qp.onDidTriggerItemButton(function (e) {
     var ctx = { adapter: c.adapter, folder: c.folder, index: index, file: file, start: target.start, end: target.end, name: target.name };
     qp.hide();
@@ -403,10 +445,111 @@ async function testsHere(arg) {
     var item = qp.selectedItems[0];
     qp.hide();
     if (!item) return;
-    traceHere({ uri: target.doc.uri.toString(), start: target.start, end: target.end, name: target.name }, item.all ? null : [item.id]);
+    traceHere({ uri: target.doc.uri.toString(), start: target.start, end: target.end, name: target.name }, item.all ? null : item.ids || [item.id]);
   });
   qp.onDidHide(function () { qp.dispose(); });
   qp.show();
+}
+
+/* ---- 7. examples: a function's outcomes, and the examples that reach each ------------------------------------- */
+
+/* The outcomes of a document's functions, found by the adapter for its current text (once per text). */
+async function outcomesOfFile(c, doc) {
+  if (!c.adapter.outcomes) return null;
+  var file = doc.uri.fsPath, sha = store.sha1(doc.getText()), hit = outcomeCache[file];
+  if (hit && hit.sha1 === sha) return hit.result;
+  var result = Promise.resolve(c.adapter.outcomes({ folder: c.folder, file: file, text: doc.getText(), log: log })).then(function (r) {
+    if (r.error) log.appendLine("outcomes: " + path.basename(file) + ": " + r.error);
+    return r;
+  }, function (e) {
+    log.appendLine("outcomes: " + path.basename(file) + ": " + e.message);
+    return { functions: [], error: e.message };
+  });
+  outcomeCache[file] = { sha1: sha, result: result };
+  return result;
+}
+
+/* The function a range is about: the first whose def line is in it (the function itself, not one nested in it),
+   else the innermost one around its first line. */
+function functionAt(found, start, end) {
+  var fs_ = (found && found.functions) || [], best = null;
+  fs_.forEach(function (f) { if (f.def >= start && f.def <= end && (!best || f.def < best.def)) best = f; });
+  if (best) return best;
+  fs_.forEach(function (f) { if (f.start <= start && start <= f.end && (!best || f.end - f.start < best.end - best.start)) best = f; });
+  return best;
+}
+
+/* Each outcome with the tests reaching it and the examples among them (both null if the index cannot tell). */
+function outcomeRows(index, file, fo, doctests) {
+  return fo.outcomes.map(function (o) {
+    var tests = store.reaching(index, file, o);
+    return { o: o, tests: tests, examples: tests && tests.filter(function (i) { return store.isExample(index.tests[i], doctests); }) };
+  });
+}
+
+function outcomeWhere(o) {
+  return "line " + o.line + (o.kind === "branch" ? " → " + (o.to > 0 ? "line " + o.to : "leaves") : "");
+}
+
+/* A picker of a function's outcomes: Enter traces the examples reaching one (its tests if it has none). */
+async function outcomesHere(arg) {
+  var target = await targetOf(arg);
+  if (!target) return null;
+  var c = contextFor(target.doc);
+  if (!c || !c.adapter.outcomes) { vscode.window.showWarningMessage("TestLens cannot find outcomes in " + target.doc.languageId + " files yet."); return null; }
+  var index = await needIndex(c, target.doc);
+  if (!index) return null;
+  c.index = index;
+  var file = store.real(target.doc.uri.fsPath);
+  if (store.stale(index, file, target.doc.getText())) {
+    var b = await vscode.window.showWarningMessage("TestLens: " + path.basename(file) + " changed since it was indexed, so the tests' lines no longer match it. Reindex it first.", "Reindex this file");
+    if (b) await reindexHere(null, true);
+    return null;
+  }
+  var found = await outcomesOfFile(c, target.doc);
+  if (found && found.error) { vscode.window.showErrorMessage("TestLens: cannot find the outcomes of " + path.basename(file) + ": " + found.error, "Show log").then(function (x) { if (x) log.show(); }); return null; }
+  var fo = functionAt(found, target.start, target.end);
+  if (!fo) { vscode.window.showInformationMessage("TestLens: there is no function at " + describe(target) + "."); return null; }
+  var conf = vscode.workspace.getConfiguration("testlens", target.doc.uri);
+  var rows = outcomeRows(index, file, fo, conf.get("examples.doctests") !== false);
+  var shown = rows.filter(function (r) { return r.examples && r.examples.length; }).length;
+  var fn = { uri: target.doc.uri.toString(), start: fo.start, end: fo.end, name: fo.name };
+  var qp = vscode.window.createQuickPick();
+  qp.title = "Outcomes of " + fo.name + ": " + shown + " of " + rows.length + " have an example";
+  qp.placeholder = "Enter traces the examples that reach an outcome, or its tests if it has no example";
+  qp.matchOnDescription = true;
+  qp.items = rows.map(function (r) {
+    var n = r.tests ? r.tests.length : 0, e = r.examples ? r.examples.length : 0;
+    return {
+      label: (!r.tests ? "$(question)" : e ? "$(lightbulb)" : n ? "$(beaker)" : "$(circle-slash)") + " " + r.o.label,
+      description: outcomeWhere(r.o) + " · " + (!r.tests ? "index again to see the tests that take it"
+        : e ? e + " example" + (e === 1 ? "" : "s") + (n > e ? ", " + (n - e) + " other test" + (n - e === 1 ? "" : "s") : "")
+        : n ? "no example · " + n + " test" + (n === 1 ? " reaches" : "s reach") + " it" : "no test reaches it"),
+      detail: r.o.when || r.o.code, row: r
+    };
+  });
+  var ed = vscode.window.visibleTextEditors.filter(function (e) { return e.document.uri.toString() === target.doc.uri.toString(); })[0];
+  function mark(items) {
+    if (!ed || !items || !items[0]) return;
+    var line = items[0].row.o.line - 1, r = new vscode.Range(line, 0, line, 0);
+    ed.setDecorations(outcomeLine, [r]);
+    ed.revealRange(r, vscode.TextEditorRevealType ? vscode.TextEditorRevealType.InCenterIfOutsideViewport : undefined);
+  }
+  qp.onDidChangeActive(mark);
+  qp.onDidAccept(function () {
+    var it = qp.selectedItems[0];
+    qp.hide();
+    if (!it) return;
+    var r = it.row, idx = r.examples && r.examples.length ? r.examples : (r.tests || []).slice(0, conf.get("trace.maxTests"));
+    if (!idx.length) {
+      vscode.window.showInformationMessage("TestLens: no test reaches \"" + r.o.label + "\" (" + outcomeWhere(r.o) + "). An example of it would be a new test.");
+      return;
+    }
+    traceHere(fn, idx.map(function (i) { return index.tests[i].id; }));
+  });
+  qp.onDidHide(function () { if (ed) ed.setDecorations(outcomeLine, []); qp.dispose(); });
+  qp.show();
+  return { function: fo, rows: rows };
 }
 
 /* ---- 3. run, debug, go to ------------------------------------------------------------------------------------- */
@@ -508,7 +651,7 @@ async function traceHere(arg, ids, show) {
   var conf = vscode.workspace.getConfiguration("testlens", target.doc.uri);
   var found = store.testsFor(index, file, target.start, target.end);
   if (!ids) {
-    ids = found.slice(0, conf.get("trace.maxTests")).map(function (t) { return t.test.id; });
+    ids = store.examplesFirst(found, conf.get("examples.doctests") !== false).slice(0, conf.get("trace.maxTests")).map(function (t) { return t.test.id; });
     if (!ids.length) { vscode.window.showInformationMessage("TestLens: no test runs " + describe(target) + "."); return; }
   }
   if (target.doc.isDirty) await target.doc.save();

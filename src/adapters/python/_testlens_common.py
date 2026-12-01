@@ -47,3 +47,19 @@ def write_json(path: str, data: object) -> None:
     with open(tmp, "w") as f:
         json.dump(data, f)
     os.replace(tmp, path)
+
+
+class _Markers:
+    """Registers the `example` marker for TestLens's own runs, so a project using --strict-markers does not fail on
+    it before registering it in its own configuration (README.md says how)."""
+
+    def pytest_configure(self, config) -> None:
+        config.addinivalue_line("markers", "example: an illustrative test, written to show a reader how the code works "
+                                           "(TestLens lists these first)")
+
+
+MARKERS = _Markers()
+
+
+def is_doctest(item) -> bool:
+    return any(c.__name__ == "DoctestItem" for c in type(item).__mro__)

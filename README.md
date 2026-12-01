@@ -5,6 +5,8 @@ Which tests run the code you are reading, and that code's calls in them as worke
 raised. One click from any of them to debugging that test, stopped at that code. And the documentation of what the
 code uses, for the versions installed: the exact page of the name under the cursor, and in a trace, everything the
 code called with each one's docs. And type hints proposed from the types the tests actually pass and get back.
+And examples, tests written to show a reader how the code works: listed first, with the outcomes of a function
+that no example shows yet.
 
 ## Using it
 
@@ -71,6 +73,58 @@ code called with each one's docs. And type hints proposed from the types the tes
    `from module import Name`, and `X | Y` is used on Python 3.10 or later (or with `from __future__ import
    annotations`), `Optional`/`Union` before. The proposals are as good as the tests: a type no test passes is not
    in them.
+7. **Examples.** A test marked `@pytest.mark.example` is an example: a test written to show a reader how the code
+   works (see [Examples](#examples)). Doctests count too (`testlens.examples.doctests`). Examples come first
+   wherever tests are listed. The CodeLens counts them ("2 examples · 6 tests"), the picker has *Trace the
+   examples*, and a line's hover says how many of its tests are examples.
+
+   **Outcomes.** Above a function with tests, a second CodeLens says how many of its outcomes have an example
+   ("2 of 5 outcomes have an example"). Click it, or right-click *Outcomes of this function*, for the list. An
+   outcome is one way a call can end: a `return`, a `raise`, an `except` clause, or the end of the function. A
+   branch is an outcome too when it does something of its own, such as an `if` that sets a value and goes on. A
+   branch that leads to a `return` is not listed separately, because the `return` already shows it. Each outcome
+   has an icon:
+   - `$(lightbulb)`: at least one example reaches it.
+   - `$(beaker)`: only other tests reach it. One of them may be worth rewriting as an example.
+   - `$(circle-slash)`: no test reaches it.
+
+   Moving through the list marks each outcome's line in the editor. Enter traces the examples that reach the
+   outcome, or its other tests if it has no example. The list needs the file as it was indexed. After you edit
+   the file, reindex it first.
+
+## Examples
+
+Most tests are written to catch regressions. An example is written to explain: a reader traces it to see how the
+code works. So a good example looks different from a good regression test.
+
+- **One behavior per example, named for it.** Name it `test_normalize_rejects_an_unknown_method`, not
+  `test_normalize_3`.
+- **Small, readable inputs.** Use a few values chosen by hand, so that each value fits on a line in the trace.
+- **One example for each outcome.** Together, a function's examples tour what it can do: its usual path, each
+  branch, and each error it raises. The outcomes list shows which of these still lack an example.
+- **Still asserted.** The assertion keeps the example true as the code changes.
+
+Mark an example with `@pytest.mark.example`. To mark every test in a module, set `pytestmark = pytest.mark.example`
+at its top. Register the marker in the project's pytest configuration, so that `--strict-markers` accepts it:
+
+```ini
+[pytest]
+markers =
+    example: an illustrative test, written to show a reader how the code works
+```
+
+(TestLens registers it for its own runs too.)
+
+Code is easier to show by example when:
+
+- **Its functions are pure, with explicit inputs.** An example cannot show a global, a setting read deep inside or
+  the clock, because they never appear in the arguments.
+- **Its functions are small, and each branch is a named step.** Each example then follows one clear path, and its
+  trace stays short.
+- **Its inputs are cheap to build.** Small constructors or factories work better than a chain of fixtures. When an
+  example needs 40 lines of setup, the setup is what the reader learns.
+- **Its values print well.** The trace shows values by their `repr`, so a good `__repr__` on the main types helps.
+- **It is deterministic.** Seeds are passed in, and nothing depends on order.
 
 ## Python
 
@@ -91,6 +145,8 @@ Tracing uses `sys.settrace`, so it slows only the traced tests. Values are `repr
 |---|---|---|
 | `testlens.codeLens` | true | the counts above functions |
 | `testlens.hover` | true | the count in a line's hover |
+| `testlens.examples.doctests` | true | doctests count as examples |
+| `testlens.examples.outcomes` | true | the outcomes CodeLens above functions with tests |
 | `testlens.trace.maxTests` | 25 | tests traced by *trace all* |
 | `testlens.trace.maxCalls` | 20 | calls recorded per test |
 | `testlens.trace.maxSteps` | 300 | lines recorded per call |
@@ -140,6 +196,12 @@ proposeTypes({folder, index, file, text, functions, runtime, log})
                                                         hint: {line, col}, imports, seen, observed}],
                                                         skipped: [{func, name, why}], importLine}
 keywords                                            (optional) words with no docs link in the hover
+
+and, for outcomes (optional):
+outcomes({folder, file, text, log})                 -> {functions: [{name, def, start, end, outcomes: [{kind: "exit" |
+                                                        "handler" | "branch", line, to (a branch's), label, code}]}],
+                                                        error?}: an exit or handler is reached by the tests running
+                                                        its line, a branch by those that took the arc line>to
 ```
 
 The function ranges come from the language's document symbols, the breakpoints and the editor from VS Code, so an
@@ -149,9 +211,14 @@ adapter only runs tests. The two files it writes:
 
 ```
 {"version": 1, "adapter", "root": the project, "rundir": where tests are run from, "created": unix seconds, "exit",
- "tests": [{"id", "outcome": "passed" | "failed" | "skipped", "duration": seconds}],
- "files": {absolute real path: {"sha1": of the file when indexed, "lines": {"12": [test index, ...]}}}}
+ "branches": true if it has arcs,
+ "tests": [{"id", "outcome": "passed" | "failed" | "skipped", "duration": seconds, "example"?: true, "doctest"?: true}],
+ "files": {absolute real path: {"sha1": of the file when indexed, "lines": {"12": [test index, ...]},
+                                "arcs": {"12>14": [test index, ...]}}}}
 ```
+
+`arcs` are the ways out of lines that have more than one (branches), with the tests that took each. A negative
+target leaves the function. An index without them still works: only the branch outcomes are missing.
 
 Any per-test line coverage gives this: coverage.py's contexts (Python), `c8`/V8 coverage per test (JavaScript),
 `go test -coverprofile` per test, `cargo llvm-cov` per test (Rust), JaCoCo per test (Java).
@@ -193,7 +260,8 @@ Reload Window*). Nothing is built: VS Code reads `src/` as it is.
 ```
 uv venv -p 3.12 sample/.venv && VIRTUAL_ENV=sample/.venv uv pip install pytest coverage
 node tools/check.js                                  # the extension, in node, with a VS Code stub, against sample/
-python3 tools/check_python.py sample/.venv/bin/python [other pythons ...]   # the Python helpers
+python3 tools/check_python.py $PWD/sample/.venv/bin/python [other pythons ...]   # the Python helpers (absolute paths)
 ```
 
-`sample/` is a small untyped project with parametrized tests, a doctest, a class, a generator and a failing test.
+`sample/` is a small untyped project with parametrized tests, two examples, a doctest, a class, a generator and a
+failing test.

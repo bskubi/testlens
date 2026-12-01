@@ -17,6 +17,7 @@
     "onLanguage:python",
     "onCommand:testlens.index",
     "onCommand:testlens.testsHere",
+    "onCommand:testlens.outcomesHere",
     "onCommand:testlens.traceHere",
     "onCommand:testlens.clearInline",
     "onCommand:testlens.openDocs",
@@ -46,6 +47,10 @@
       {
         "command": "testlens.testsHere",
         "title": "TestLens: Tests that run this code"
+      },
+      {
+        "command": "testlens.outcomesHere",
+        "title": "TestLens: Outcomes of this function, and the examples that show each"
       },
       {
         "command": "testlens.traceHere",
@@ -117,6 +122,11 @@
           "group": "testlens@1"
         },
         {
+          "command": "testlens.outcomesHere",
+          "when": "testlens.supported",
+          "group": "testlens@1"
+        },
+        {
           "command": "testlens.traceHere",
           "when": "testlens.supported",
           "group": "testlens@2"
@@ -155,6 +165,16 @@
           "type": "boolean",
           "default": true,
           "description": "In a line's hover, how many tests run it."
+        },
+        "testlens.examples.doctests": {
+          "type": "boolean",
+          "default": true,
+          "description": "Count doctests as examples. A doctest is written to show how the code is used, like a test marked @pytest.mark.example."
+        },
+        "testlens.examples.outcomes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Above each function with tests, how many of its outcomes have an example. An outcome is a way a call can end (a return, a raise, an except clause), or a branch that does something of its own."
         },
         "testlens.trace.maxTests": {
           "type": "number",

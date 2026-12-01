@@ -48,6 +48,83 @@ def check(python):
         assert on(26) >= {"calc/stats.py::calc.stats.mean", T + "test_mean"}, on(26)
         assert not any(os.sep + ".venv" + os.sep in p for p in d["files"]), "installed packages measured"
 
+        # examples: marked tests, and doctests; which tests took each branch
+        flags = {t["id"]: (t.get("example", False), t.get("doctest", False)) for t in d["tests"]}
+        assert flags[T + "test_zscore"] == (True, False) and flags[T + "test_mean"] == (False, False), flags
+        assert flags["calc/stats.py::calc.stats.mean"] == (False, True), flags
+        assert d["branches"] is True
+        arcs = d["files"][STATS]["arcs"]
+        took = lambda arc: {ids[i] for i in arcs.get(arc, [])}                    # noqa: E731
+        assert took("13>17") == {T + "test_unknown_method"}, took("13>17")         # zscore? no: the raise
+        assert took("10>11") == {T + "test_minmax[values1-expected1]"}, took("10>11")
+        assert took("43>-41") == {T + "test_running_totals"}, took("43>-41")       # the loop ends, leaving the function
+        assert "14>15" not in arcs, "arcs kept only from lines with more than one way out"
+
+        # the outcomes of each function
+        r = subprocess.run([python, os.path.join(HELPERS, "outcomes.py"), STATS], cwd=SAMPLE, capture_output=True,
+                           text=True, input=open(STATS).read())
+        assert r.returncode == 0, r.stderr
+        fns = {f["name"]: f for f in json.loads(r.stdout)["functions"]}
+        got = lambda name: [(o["kind"], o["line"], o.get("to"), o["label"]) for o in fns[name]["outcomes"]]  # noqa: E731
+        assert got("normalize") == [("exit", 6, None, "returns []"), ("exit", 11, None, "returns [0.0 for _ in values]"),
+                                    ("exit", 12, None, "returns [(v - lo) / span for v in values]"),
+                                    ("exit", 16, None, "returns [(v - m) / sd for v in values]"),
+                                    ("exit", 17, None, 'raises ValueError(f"unknown method {method}")')], got("normalize")
+        assert got("running_totals") == [("branch", 43, 44, "`for v in values` runs its body"),
+                                         ("branch", 43, -41, "`for v in values` ends, then it finishes")], got("running_totals")
+        assert got("__init__") == [("exit", 31, None, "returns None (after line 31)")], got("__init__")
+        assert [o["when"] for o in fns["normalize"]["outcomes"]] == [
+            "when `not values`", 'when `method == "minmax"` and `span == 0`', 'when `method == "minmax"`',
+            'when `method == "zscore"`', ""], fns["normalize"]["outcomes"]
+        assert (fns["mean"]["start"], fns["mean"]["def"], fns["mean"]["end"]) == (20, 20, 26)
+        probe = (
+            "import functools\n\n"
+            "@functools.lru_cache\n"
+            "def f(x):\n"                       # 4
+            "    try:\n"
+            "        y = int(x)\n"
+            "    except ValueError:\n"
+            "        y = 0\n"                   # 8
+            "    if y:\n"
+            "        print(y)\n"
+            "    return y\n"                    # 11
+            "\n"
+            "def h(xs):\n"                      # 13
+            "    for x in xs:\n"
+            "        if x:\n"
+            "            return x\n"            # 16
+            "\n"
+            "def g(e):\n"                       # 18
+            "    base = None\n"
+            "    if e == 1:\n"                  # 20
+            "        if e > 0:\n"
+            "            base = 1\n"
+            "    elif e == 2:\n"                # 23
+            "        base = 2\n"
+            "    if base:\n"                    # 25
+            "        return base\n"
+            "    return None\n")                # 27
+        r = subprocess.run([python, os.path.join(HELPERS, "outcomes.py"), "probe.py"], cwd=SAMPLE, capture_output=True,
+                           text=True, input=probe)
+        fns = {f["name"]: f for f in json.loads(r.stdout)["functions"]}
+        assert (fns["f"]["start"], fns["f"]["def"]) == (3, 4), fns["f"]
+        # a handler; an if that does something of its own both ways; a branch to a return is said by the return
+        assert got("f") == [("handler", 8, None, "catches ValueError"), ("branch", 9, 10, "`y` is true"),
+                            ("branch", 9, 11, "`y` is false"), ("exit", 11, None, "returns y")], got("f")
+        assert got("h") == [("branch", 14, -13, "`for x in xs` ends, then it returns"), ("branch", 15, 14, "`x` is false"),
+                            ("exit", 16, None, "returns x")], got("h")
+        # a branch leading to another branch line is said by that line's branches: of the chain, only the ends
+        assert got("g") == [("branch", 21, 22, "`e > 0` is true"), ("branch", 21, 25, "`e > 0` is false"),
+                            ("branch", 23, 24, "`e == 2` is true"), ("branch", 23, 25, "`e == 2` is false"),
+                            ("exit", 26, None, "returns base"), ("exit", 27, None, "returns None")], got("g")
+        whens = {o["line"]: o["when"] for o in fns["g"]["outcomes"]}
+        assert whens == {21: "when `e == 1`", 23: "", 26: "when `base`", 27: ""}, whens
+        whens = {o["line"]: o["when"] for o in fns["f"]["outcomes"]}
+        assert whens[8] == "", whens                                            # its label says what it catches
+        r = subprocess.run([python, os.path.join(HELPERS, "outcomes.py"), "bad.py"], cwd=SAMPLE, capture_output=True,
+                           text=True, input="def f(:\n")
+        assert "does not parse" in json.loads(r.stdout)["error"], r.stdout
+
         tr = trace(python, tmp, 4, 17, [T + "test_zscore", T + "test_zscore_constant", T + "test_unknown_method"])
         ok, bad, unk = tr[T + "test_zscore"], tr[T + "test_zscore_constant"], tr[T + "test_unknown_method"]
         c = ok["calls"][0]

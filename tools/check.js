@@ -59,7 +59,8 @@ async function main() {
   /* 2. tests here */
   var lenses = await rec.lensProvider.provideCodeLenses(ed.document);
   var titles = lenses.map(function (l) { return l.range.start.line + 1 + " " + l.command.title; });
-  eq(titles.slice(0, 2), ["4 $(beaker) 6 tests (1 failing)", "4 $(pulse) trace"], "normalize's CodeLens");
+  eq(titles.slice(0, 3), ["4 $(lightbulb) 2 examples · $(beaker) 6 tests (1 failing)", "4 $(list-tree) 2 of 5 outcomes have an example",
+    "4 $(pulse) trace"], "normalize's CodeLens: its examples, and how many of its outcomes have one");
   check(titles.indexOf("33 $(beaker) 2 tests") >= 0 && titles.indexOf("41 $(beaker) 1 test") >= 0, "a method's and a generator's CodeLens: " + titles.join(" | "));
   var hover = await rec.hoverProvider.provideHover(ed.document, new vscode.Position(15, 0));
   check(hover && /2 tests run this line/.test(hover.contents.value) && hover.contents.isTrusted, "the hover of line 16");
@@ -71,11 +72,15 @@ async function main() {
   var tests = qp.items.filter(function (i) { return i.id; });
   eq(tests.length, 6, "the picker lists normalize's tests");
   eq(qp.items[0].label, "$(pulse) Trace all 6", "the first item traces them all");
+  eq([qp.items[1].label, qp.items[1].ids], ["$(lightbulb) Trace the 2 examples", [T + "test_zscore", T + "test_unknown_method"]], "the second traces the examples");
+  eq(qp.items.filter(function (i) { return i.kind === vscode.QuickPickItemKind.Separator; }).map(function (i) { return i.label; }),
+    ["examples", "other tests"], "examples, then the other tests");
   check(/^\$\(error\) test_zscore_constant/.test(tests.filter(function (t) { return /constant/.test(t.id); })[0].label), "a failing test is marked");
-  eq(tests[0].id, T + "test_zscore_constant", "the test running most of the lines first, failing first among equals");
+  eq(tests.map(function (t) { return t.id.split("::")[1]; }).slice(0, 3), ["test_zscore", "test_unknown_method", "test_zscore_constant"],
+    "examples first; in each part the test running most of the lines first, failing first among equals");
 
   /* 3. debug, run, go to */
-  var constant = tests[0];
+  var constant = tests[2];
   qp.button(constant, "debug");
   await new Promise(function (r) { setTimeout(r, 20); });
   var config = rec.debug[rec.debug.length - 1];
@@ -98,7 +103,7 @@ async function main() {
 
   await vscode.commands.executeCommand("testlens.testsHere");
   qp = rec.picks[rec.picks.length - 1];
-  qp.button(qp.items.filter(function (i) { return i.id; })[0], "run");
+  qp.button(qp.items.filter(function (i) { return /constant/.test(i.id || ""); })[0], "run");
   await new Promise(function (r) { setTimeout(r, 20); });
   var sent = rec.terminals[0] && rec.terminals[0].sent[0];
   check(sent && sent.indexOf("run_tests.py") >= 0 && sent.indexOf(T + "test_zscore_constant") >= 0 && sent.indexOf("cd " + SAMPLE) === 0, "runs in a terminal: " + sent);
@@ -164,7 +169,55 @@ async function main() {
 
   await docsChecks(stub, DEFS);
   await typesChecks(stub);
+  await outcomesChecks(stub);
   await reindexChecks(stub);
+}
+
+/* ---- 7. examples: the outcomes of a function, and the examples that reach each ---- */
+async function outcomesChecks(stub) {
+  var vscode = stub.vscode, rec = stub.rec;
+  stub.doc(STATS).setText(fs.readFileSync(STATS, "utf8"));                /* the types checks left hints in it */
+  var ed = stub.open(STATS, 15);
+  var hover = await rec.hoverProvider.provideHover(ed.document, new vscode.Position(16, 0));
+  check(hover && /1 test runs this line \(an example\)/.test(hover.contents.value), "a line's hover says its test is an example: " + (hover && hover.contents.value));
+  hover = await rec.hoverProvider.provideHover(ed.document, new vscode.Position(15, 0));
+  check(hover && /2 tests run this line \(1 is an example\)/.test(hover.contents.value), "and how many of its tests are: " + (hover && hover.contents.value));
+
+  var r = await vscode.commands.executeCommand("testlens.outcomesHere");
+  var qp = rec.picks[rec.picks.length - 1];
+  eq(qp.title, "Outcomes of normalize: 2 of 5 have an example", "the outcomes picker's title");
+  eq(qp.items.map(function (i) { return i.label; }), ["$(beaker) returns []", "$(beaker) returns [0.0 for _ in values]",
+    "$(beaker) returns [(v - lo) / span for v in values]", "$(lightbulb) returns [(v - m) / sd for v in values]",
+    "$(lightbulb) raises ValueError(f\"unknown method {method}\")"], "normalize's outcomes: each way a call ends, marked if an example shows it");
+  eq([qp.items[0].description, qp.items[3].description, qp.items[4].description],
+    ["line 6 · no example · 1 test reaches it", "line 16 · 1 example, 1 other test", "line 17 · 1 example"], "how many examples and tests reach each");
+  eq([qp.items[1].detail, qp.items[4].detail], ["when `method == \"minmax\"` and `span == 0`", "raise ValueError(f\"unknown method {method}\")"],
+    "with what leads to it, else the line's code");
+  qp.activate(qp.items[4]);
+  var deco = Object.keys(ed.decorations).map(function (k) { return ed.decorations[k]; }).filter(function (l) { return l && l.length; });
+  check(deco.length === 1 && deco[0][0].start.line === 16 && ed.revealed && ed.revealed.start.line === 16, "the active outcome's line is marked in the editor");
+
+  async function traced(accept) {
+    var before = rec.panels[0].webview.html;
+    accept();
+    for (var w = 0; w < 200 && rec.panels[0].webview.html === before; w++) await new Promise(function (res) { setTimeout(res, 50); });
+    return JSON.parse(rec.panels[0].webview.html.match(/var DATA = (.*?);\(function/)[1]).trace.tests.map(function (t) { return t.id.split("::")[1]; });
+  }
+  eq(await traced(function () { qp.accept(qp.items[3]); }), ["test_zscore"], "Enter on an outcome with an example traces the example only");
+  eq(Object.keys(ed.decorations).filter(function (k) { return ed.decorations[k] && ed.decorations[k].length; }).length, 0, "the mark goes when the picker closes");
+  await vscode.commands.executeCommand("testlens.outcomesHere");
+  qp = rec.picks[rec.picks.length - 1];
+  eq(await traced(function () { qp.accept(qp.items[0]); }), ["test_minmax[values2-expected2]"], "on one with no example, the tests reaching it");
+
+  var lenses = await rec.lensProvider.provideCodeLenses(ed.document);
+  var titles = lenses.map(function (l) { return l.range.start.line + 1 + " " + l.command.title; });
+  check(titles.indexOf("41 $(list-tree) 0 of 2 outcomes have an example") >= 0, "a generator's outcomes: its loop runs, and ends: " + titles.join(" | "));
+  check(!titles.some(function (t) { return /^(20|30) .*outcome/.test(t); }), "no outcomes lens on a function with one way to end");
+  check(titles.indexOf("20 $(lightbulb) 2 examples · $(beaker) 4 tests (1 failing)") >= 0, "a doctest is an example (mean's, and test_zscore, which calls it)");
+  r = await vscode.commands.executeCommand("testlens.outcomesHere", { uri: ed.document.uri.toString(), start: 41, end: 45, name: "running_totals" });
+  eq(r.rows.map(function (x) { return [x.o.label, x.tests.length, x.examples.length]; }),
+    [["`for v in values` runs its body", 1, 0], ["`for v in values` ends, then it finishes", 1, 0]], "a branch's tests: those that took it");
+  rec.picks[rec.picks.length - 1].hide();
 }
 
 /* ---- reindexing a function: its tests, new ones, changed ones; merged into the index ---- */
@@ -179,13 +232,17 @@ async function reindexChecks(stub) {
     var s = new store.Store(rec.storageDir);
     return s.get(SAMPLE, "python");
   }
+  function sorted(o) { return Object.keys(o).sort().map(function (k) { return [k, o[k]]; }); }
   function testsOf(start, end) { return store.testsFor(current(), STATS, start, end).map(function (x) { return x.test.id.split("::")[1]; }).sort(); }
-  var normalizeBefore = testsOf(4, 17);
+  var normalizeBefore = testsOf(4, 17), arcsBefore = sorted(current().files[STATS].arcs);
   try {
     var r = await vscode.commands.executeCommand("testlens.reindexHere", { uri: d.uri.toString(), start: 20, end: 26, name: "mean" });
     eq([r.ran.length, r.added, r.gone, r.now], [4, 0, 0, 4], "reindexing mean, unchanged: its 4 tests ran again");
     eq(current().tests.length, 11, "the index keeps every test");
     eq(testsOf(4, 17), normalizeBefore, "other functions' tests kept");
+    var cur = current(), ex = cur.tests.filter(function (t) { return t.example || t.doctest; }).map(function (t) { return t.id.split("::")[1]; }).sort();
+    eq([ex, cur.branches], [["calc.stats.mean", "test_unknown_method", "test_zscore"], true], "a reindex keeps which tests are examples, and the branches");
+    eq(sorted(cur.files[STATS].arcs), arcsBefore, "and the arcs, each with the same tests");
     check(/reindexed mean \(stats\.py, lines 20–26\): ran 4 tests; 4 tests run it now\./.test(rec.messages[rec.messages.length - 1][1]), "says what it did: " + rec.messages[rec.messages.length - 1][1]);
 
     await new Promise(function (res) { setTimeout(res, 20); });
@@ -205,6 +262,10 @@ async function reindexChecks(stub) {
     d.setText(fs.readFileSync(STATS, "utf8"));
     var lenses = await rec.lensProvider.provideCodeLenses(d);
     check(lenses.some(function (l) { return l.command.title === "$(sync) reindex (file changed)"; }), "the CodeLens offers to reindex a changed file");
+    check(!lenses.some(function (l) { return /outcomes/.test(l.command.title); }), "no outcomes on a changed file: its lines no longer match the index");
+    var said = rec.messages.length;
+    await vscode.commands.executeCommand("testlens.outcomesHere", { uri: d.uri.toString(), start: 6, end: 19, name: "normalize" });
+    check(rec.messages.length > said && /changed since it was indexed.*Reindex it first/.test(rec.messages[rec.messages.length - 1][1]), "the outcomes command asks for a reindex first");
     vscode.debug.breakpoints = [];
     await vscode.commands.executeCommand("testlens.testsHere", { uri: d.uri.toString(), start: 22, end: 28, name: "mean" });
     var qp = rec.picks[rec.picks.length - 1];
@@ -216,6 +277,8 @@ async function reindexChecks(stub) {
     r = await vscode.commands.executeCommand("testlens.reindexHere", { uri: d.uri.toString(), start: 22, end: 28, name: "mean" });
     check(r.ran.length >= 10, "a changed file: every test of the file ran again (" + r.ran.length + ")");
     eq(testsOf(6, 19), normalizeBefore, "normalize's tests found at its new lines");
+    eq(store.reaching(current(), STATS, { kind: "branch", line: 45, to: -43 }).map(function (i) { return current().tests[i].id.split("::")[1]; }),
+      ["test_running_totals"], "and the branches at theirs");
     eq(store.stale(current(), STATS, d.getText()), false, "the file is up to date again");
   } finally {
     fs.writeFileSync(STATS, stats0);

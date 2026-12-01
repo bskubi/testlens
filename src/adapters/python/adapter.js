@@ -180,6 +180,12 @@ async function proposeTypes(ctx) {
   }
 }
 
+/* The outcomes of each function of a file's text (outcomes.py says what they are): what its calls can end up doing. */
+async function outcomes(ctx) {
+  var py = await interpreter(ctx.folder);
+  return JSON.parse(await proc.output(py, [helper("outcomes.py"), ctx.file], { cwd: startDir(ctx.folder), log: ctx.log, input: ctx.text }));
+}
+
 /* ---- documentation ---- */
 
 /* Versioned sites first ({version}, {mm} = major.minor, filled from the installed version), then the latest. */
@@ -276,7 +282,7 @@ module.exports = {
   keywords: ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
     "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or",
     "pass", "raise", "return", "try", "while", "with", "yield", "self", "cls"],
-  proposeTypes: proposeTypes,
+  proposeTypes: proposeTypes, outcomes: outcomes,
   docsDomain: "py", docsInfo: docsInfo, docSites: docSites, moduleOf: moduleOf, publicModule: publicModule,
   setLog: function (log) { LOG = log; }
 };

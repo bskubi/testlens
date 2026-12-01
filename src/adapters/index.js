@@ -7,6 +7,8 @@
      runInTerminal({folder, index, tests})             run the tests where their output can be read
      debugConfig({folder, index, tests})               a launch configuration debugging them
      locate(index, testId)                             {file, line} where the test is defined, or null
+     outcomes({folder, file, text, log})               optional: the outcomes of each function of the text
+                                                       ({functions: [{name, def, start, end, outcomes}]})
 
    The two JSON formats are described in README.md; the core reads nothing else. Adding a language is adding an
    object here. */
