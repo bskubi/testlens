@@ -37,7 +37,8 @@ var annotations = null;
 
 async function main() {
   var DEFS = {};
-  var stub = require("./vscode-stub").load({ folder: SAMPLE, answers: {}, definitions: DEFS });
+  var OPTS = { folder: SAMPLE, answers: {}, definitions: DEFS, extensions: {}, settings: {} };
+  var stub = require("./vscode-stub").load(OPTS);
   var vscode = stub.vscode, rec = stub.rec;
   annotations = require("../src/core/inline").annotations;
   var storage = fs.mkdtempSync(path.join(os.tmpdir(), "testlens-check-"));
@@ -171,6 +172,65 @@ async function main() {
   await typesChecks(stub);
   await outcomesChecks(stub);
   await reindexChecks(stub);
+  await interpreterChecks(stub, OPTS);
+}
+
+/* ---- which Python runs the tests ---- */
+async function interpreterChecks(stub, OPTS) {
+  var vscode = stub.vscode, rec = stub.rec;
+  var adapter = require("../src/adapters/python/adapter");
+  var folder = vscode.workspace.workspaceFolders[0];
+  var envs = fs.mkdtempSync(path.join(os.tmpdir(), "testlens-envs-"));
+  function env(name) {                                                 /* a conda-like environment: a folder with bin/python */
+    var dir = path.join(envs, name);
+    fs.mkdirSync(path.join(dir, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "bin", "python"), "");
+    return dir;
+  }
+  var mc = env("template-mc"), base = env("base");
+  function said() { var m = rec.log.text.match(/interpreter: [^\n]*/g); return m[m.length - 1]; }
+  try {
+    OPTS.extensions["ms-python.vscode-python-envs"] = { getEnvironment: function () {
+      return Promise.resolve({ displayName: "template-mc", environmentPath: vscode.Uri.file(mc), execInfo: { run: { executable: "conda" } } });
+    } };
+    OPTS.extensions["ms-python.python"] = { environments: {
+      getActiveEnvironmentPath: function () { return { id: "base", path: path.join(base, "bin", "python") }; },
+      resolveEnvironment: function () { return Promise.resolve({ executable: { uri: vscode.Uri.file(path.join(base, "bin", "python")) } }); }
+    } };
+    eq(await adapter.interpreter(folder), path.join(mc, "bin", "python"),
+      "the Python Environments extension's environment first (the status bar's), its folder's python when it is run through conda");
+    check(/template-mc.*from the Python Environments extension \(template-mc\)/.test(said()), "the log says which and where from: " + said());
+
+    delete OPTS.extensions["ms-python.vscode-python-envs"];
+    OPTS.extensions["ms-python.python"] = { environments: {
+      getActiveEnvironmentPath: function () { return { id: "template-mc", path: mc }; },              /* the folder, not its python */
+      resolveEnvironment: function () { return Promise.resolve({ executable: { uri: undefined, sysPrefix: mc } }); }
+    }, settings: { getExecutionDetails: function () { return { execCommand: [path.join(base, "bin", "python")] }; } } };
+    eq(await adapter.interpreter(folder), path.join(mc, "bin", "python"),
+      "the Python extension's selection given by its folder: the python in it, not the execution details' base");
+
+    OPTS.extensions["ms-python.python"].environments.resolveEnvironment = function () {
+      return Promise.resolve({ executable: { uri: vscode.Uri.file(path.join(mc, "bin", "python")) } });
+    };
+    OPTS.extensions["ms-python.python"].environments.getActiveEnvironmentPath = function () { return { id: "template-mc" }; };
+    eq(await adapter.interpreter(folder), path.join(mc, "bin", "python"), "resolved to its executable");
+
+    OPTS.settings["testlens.python.interpreter"] = "/usr/bin/python3";
+    eq(await adapter.interpreter(folder), "/usr/bin/python3", "the setting wins");
+    check(/from the setting testlens\.python\.interpreter/.test(said()), "and the log says so");
+    var index = await vscode.commands.executeCommand("testlens.index");
+    var err = rec.messages[rec.messages.length - 1];
+    check(index === null && err[0] === "error" && /pytest or coverage is not installed for \/usr\/bin\/python3 \(from the setting/.test(err[1]),
+      "an interpreter without pytest: the error names it, and where it came from: " + err[1]);
+
+    delete OPTS.settings["testlens.python.interpreter"];
+    OPTS.extensions = {};
+    eq(await adapter.interpreter(folder), path.join(SAMPLE, ".venv", "bin", "python"), "with no extension, the folder's .venv");
+  } finally {
+    OPTS.extensions = {};
+    delete OPTS.settings["testlens.python.interpreter"];
+    fs.rmdirSync(envs, { recursive: true });
+  }
 }
 
 /* ---- 7. examples: the outcomes of a function, and the examples that reach each ---- */

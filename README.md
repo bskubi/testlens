@@ -129,8 +129,10 @@ Code is easier to show by example when:
 ## Python
 
 Needs, in the environment that runs the tests: `pytest`, and `coverage` for indexing (`pip install pytest coverage`).
-The interpreter is the one selected in the Python extension (else `.venv/bin/python` in the folder, else `python3`),
-or `testlens.python.interpreter`. The project's pytest configuration applies; TestLens turns off pytest-cov and xdist
+The interpreter is, in this order: `testlens.python.interpreter`; the environment the Python Environments extension
+has for the folder (the one in the status bar, when that extension is installed); the interpreter selected in the
+Python extension; `.venv/bin/python` in the folder; `python3`. A conda environment given by its folder runs the
+`python` in it. The log (*TestLens: Show the log*) says which interpreter it chose and where from. The project's pytest configuration applies; TestLens turns off pytest-cov and xdist
 for its runs (their own options, so `addopts` that turn them on still parse). Doctests count as tests if pytest
 collects them (`--doctest-modules` in the project's configuration or in `testlens.python.pytestArgs`).
 

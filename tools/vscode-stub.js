@@ -232,7 +232,10 @@ function make(opts) {
       startDebugging: function (f, config) { rec.debug.push(config); return Promise.resolve(true); },
       onDidTerminateDebugSession: listener(terminate)
     },
-    extensions: { getExtension: function () { return undefined; } }
+    extensions: { getExtension: function (id) {                /* opts.extensions: {id: exports}, as installed */
+      var x = (opts.extensions || {})[id];
+      return x ? { isActive: true, exports: x, activate: function () { return Promise.resolve(x); } } : undefined;
+    } }
   };
 
   return {

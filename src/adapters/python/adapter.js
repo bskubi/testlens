@@ -15,31 +15,89 @@ function pytestArgs(folder) {
   return (cfg(folder).get("python.pytestArgs") || []).map(String);
 }
 
-/* The interpreter: the setting, else the Python extension's selection, else a .venv in the folder, else python3. */
-async function interpreter(folder) {
+function isFile(p) {
+  try { return !!p && fs.statSync(p).isFile(); } catch (e) { return false; }
+}
+
+/* An environment's Python, given its interpreter or its folder (a conda environment is often given by its folder). */
+function pythonIn(p) {
+  if (!p) return null;
+  if (isFile(p)) return p;
+  var inside = ["bin/python", "bin/python3", "python.exe", "Scripts/python.exe"];
+  for (var i = 0; i < inside.length; i++) if (isFile(path.join(p, inside[i]))) return path.join(p, inside[i]);
+  return null;
+}
+
+async function api(id) {
+  var ext = vscode.extensions.getExtension(id);
+  if (!ext) return null;
+  if (!ext.isActive) await ext.activate();
+  return ext.exports || null;
+}
+
+/* The interpreter, and where it came from, in this order:
+   1. the setting testlens.python.interpreter;
+   2. the Python Environments extension's environment for the folder (when it is installed, it is the one the
+      status bar shows);
+   3. the Python extension's selected interpreter, resolved to its executable;
+   4. the Python extension's execution details;
+   5. a .venv or venv in the folder; else python3. */
+async function findInterpreter(folder) {
   var set = cfg(folder).get("python.interpreter");
-  if (set) return set;
-  var ext = vscode.extensions.getExtension("ms-python.python");
-  if (ext) {
-    try {
-      if (!ext.isActive) await ext.activate();
-      var api = ext.exports;
-      if (api && api.environments && api.environments.getActiveEnvironmentPath) {
-        var env = api.environments.getActiveEnvironmentPath(folder.uri);
-        if (env && env.path && fs.existsSync(env.path) && fs.statSync(env.path).isFile()) return env.path;
+  if (set) return { python: set, from: "the setting testlens.python.interpreter" };
+  try {
+    var envs = await api("ms-python.vscode-python-envs");
+    if (envs && envs.getEnvironment) {
+      var e = await envs.getEnvironment(folder.uri);
+      if (e) {
+        var run = e.execInfo && ((e.execInfo.activatedRun && e.execInfo.activatedRun.executable) || (e.execInfo.run && e.execInfo.run.executable));
+        var py = pythonIn(run) || pythonIn(e.environmentPath && (e.environmentPath.fsPath || e.environmentPath)) || pythonIn(e.sysPrefix);
+        if (py) return { python: py, from: "the Python Environments extension (" + (e.displayName || e.name || py) + ")" };
       }
-      if (api && api.settings && api.settings.getExecutionDetails) {
-        var d = api.settings.getExecutionDetails(folder.uri);
-        if (d && d.execCommand && d.execCommand[0]) return d.execCommand[0];
+    }
+  } catch (err) { if (LOG) LOG.appendLine("interpreter: the Python Environments extension: " + err.message); }
+  try {
+    var pyApi = await api("ms-python.python");
+    if (pyApi && pyApi.environments && pyApi.environments.getActiveEnvironmentPath) {
+      var active = pyApi.environments.getActiveEnvironmentPath(folder.uri);
+      if (active) {
+        var resolved = pyApi.environments.resolveEnvironment ? await pyApi.environments.resolveEnvironment(active) : null;
+        var exe = resolved && resolved.executable && resolved.executable.uri && resolved.executable.uri.fsPath;
+        var found = pythonIn(exe) || pythonIn(active.path) || (resolved && resolved.executable && pythonIn(resolved.executable.sysPrefix));
+        if (found) return { python: found, from: "the Python extension's selected interpreter" };
       }
-    } catch (e) { /* fall through to the guesses */ }
-  }
+    }
+    if (pyApi && pyApi.settings && pyApi.settings.getExecutionDetails) {
+      var d = pyApi.settings.getExecutionDetails(folder.uri);
+      if (d && d.execCommand && pythonIn(d.execCommand[0])) return { python: pythonIn(d.execCommand[0]), from: "the Python extension's execution details" };
+    }
+  } catch (err) { if (LOG) LOG.appendLine("interpreter: the Python extension: " + err.message); }
   var guesses = [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"];
   for (var i = 0; i < guesses.length; i++) {
     var p = path.join(folder.uri.fsPath, guesses[i]);
-    if (fs.existsSync(p)) return p;
+    if (isFile(p)) return { python: p, from: "the folder's " + guesses[i].split("/")[0] };
   }
-  return process.platform === "win32" ? "python" : "python3";
+  return { python: process.platform === "win32" ? "python" : "python3", from: "the PATH (no environment was selected)" };
+}
+
+/* The error for a helper that failed: exit 3 is a module missing from the interpreter (need() in _testlens_common.py). */
+function failed(what, code, folder) {
+  if (code === 3) {
+    return new Error(what + " failed: pytest or coverage is not installed for " + (lastPython[folder.uri.fsPath] || "the interpreter") +
+      ". Install them there, select another interpreter, or set testlens.python.interpreter. The log says which is missing.");
+  }
+  return new Error(what + " failed (exit " + code + "); the log has pytest's output");
+}
+
+/* The interpreter; the log says which, and where it came from, whenever that changes. */
+var lastChoice = {}, lastPython = {};
+async function interpreter(folder) {
+  var c = await findInterpreter(folder);
+  var key = folder.uri.fsPath, said = c.python + " (from " + c.from + ")";
+  if (lastChoice[key] !== said && LOG) LOG.appendLine("interpreter: " + said);
+  lastChoice[key] = said;
+  lastPython[key] = said;
+  return c.python;
 }
 
 function startDir(folder) {
@@ -68,7 +126,7 @@ async function index(ctx) {
   var code = await proc.run(py, [helper("index_tests.py"), ctx.out, ctx.folder.uri.fsPath].concat(select, pytestArgs(ctx.folder)),
     { cwd: startDir(ctx.folder), log: ctx.log, token: ctx.token, env: ctx.select ? pathEnv(ctx.index) : {} });
   if (ctx.select) { try { fs.unlinkSync(ctx.out + ".select.json"); } catch (e) { /* gone already */ } }
-  if (code !== 0 || !fs.existsSync(ctx.out)) throw new Error("indexing failed (exit " + code + "); the log has pytest's output");
+  if (code !== 0 || !fs.existsSync(ctx.out)) throw failed("indexing", code, ctx.folder);
 }
 
 async function trace(ctx) {
@@ -80,7 +138,7 @@ async function trace(ctx) {
   }));
   var code = await proc.run(py, [helper("trace_tests.py"), spec, ctx.out],
     { cwd: ctx.index.rundir || startDir(ctx.folder), log: ctx.log, token: ctx.token, env: pathEnv(ctx.index) });
-  if (code !== 0 || !fs.existsSync(ctx.out)) throw new Error("tracing failed (exit " + code + "); the log has pytest's output");
+  if (code !== 0 || !fs.existsSync(ctx.out)) throw failed("tracing", code, ctx.folder);
 }
 
 /* A terminal running the tests, left open to read. */
