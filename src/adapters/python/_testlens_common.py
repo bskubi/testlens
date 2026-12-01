@@ -13,10 +13,15 @@ import sys
 
 def fix_path() -> None:
     """The path `python -m pytest` would start with, and the folders the full run's pytest added to it while
-    collecting (the index records them: TESTLENS_PATH), so that running some tests imports as running all did."""
+    collecting (the index records them: TESTLENS_PATH), so that running some tests imports as running all did.
+
+    The helpers' own folder moves to the end rather than going: a worker started by "spawn" or "forkserver" (a
+    ProcessPoolExecutor, multiprocessing) imports the parent's main script again, and that script, a helper here,
+    imports _testlens_common. At the end, it cannot shadow any of the project's modules."""
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != here]
     sys.path.insert(0, os.getcwd())
+    sys.path.append(here)
     for p in reversed([p for p in os.environ.get("TESTLENS_PATH", "").split(os.pathsep) if p]):
         if p not in sys.path:
             sys.path.insert(1, p)

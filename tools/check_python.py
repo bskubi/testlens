@@ -299,9 +299,52 @@ def check_types(python):
     assert old.render(A.join([cls("builtins", "str"), {"k": "none"}])) == "Optional[str]" and old.needed == {"typing": ["Optional"]}
 
 
+WORKERS = """import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+
+
+def square(x):
+    return x * x
+
+
+def test_pool(method="forkserver"):
+    with ProcessPoolExecutor(2, mp_context=multiprocessing.get_context(method)) as pool:
+        assert list(pool.map(square, range(4))) == [0, 1, 4, 9]
+
+
+def test_spawn():
+    test_pool("spawn")
+"""
+
+
+def check_workers(python):
+    """Tests whose workers are started by forkserver or spawn pass under the helpers as under pytest: such a worker
+    imports the helper (the parent's main script) again, and the helper's imports must still be found."""
+    with tempfile.TemporaryDirectory() as tmp:
+        os.mkdir(os.path.join(tmp, "tests"))
+        with open(os.path.join(tmp, "tests", "test_workers.py"), "w") as f:
+            f.write(WORKERS)
+        idx = os.path.join(tmp, "index.json")
+        r = subprocess.run([python, os.path.join(HELPERS, "index_tests.py"), idx, tmp, "-p", "no:cacheprovider"], cwd=tmp,
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        with open(idx) as f:
+            outcomes = {t["id"]: t["outcome"] for t in json.load(f)["tests"]}
+        assert set(outcomes.values()) == {"passed"} and len(outcomes) == 2, (outcomes, r.stdout[-2000:])
+        spec, out = os.path.join(tmp, "spec.json"), os.path.join(tmp, "trace.json")
+        with open(spec, "w") as f:
+            json.dump({"file": os.path.join(tmp, "tests", "test_workers.py"), "start": 9, "end": 11, "root": tmp,
+                       "tests": list(outcomes), "pytestArgs": ["-p", "no:cacheprovider"]}, f)
+        r = subprocess.run([python, os.path.join(HELPERS, "trace_tests.py"), spec, out], cwd=tmp, capture_output=True, text=True)
+        with open(out) as f:
+            traced = {t["id"]: t["outcome"] for t in json.load(f)["tests"]}
+        assert set(traced.values()) == {"passed"}, (traced, r.stdout[-2000:])
+
+
 if __name__ == "__main__":
     for py in sys.argv[1:]:
         check(py)
+        check_workers(py)
         check_types(py)
         v = subprocess.run([py, "--version"], capture_output=True, text=True).stdout.strip()
         print(f"ok  {v}")
