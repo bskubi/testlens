@@ -43,7 +43,9 @@ async function main() {
   annotations = require("../src/core/inline").annotations;
   var storage = fs.mkdtempSync(path.join(os.tmpdir(), "testlens-check-"));
   var context = { subscriptions: [], storageUri: vscode.Uri.file(storage), globalStorageUri: vscode.Uri.file(storage) };
-  rec.storageDir = storage;
+  OPTS.settings["testlens.indexDir"] = path.join(storage, "indexes");     /* not the real ~/.cache */
+  rec.storageDir = path.join(storage, "indexes");
+  storeChecks(storage);
   stub.ext.activate(context);
   var ed = stub.open(STATS, 15);                                            /* the cursor in normalize's zscore branch */
   eq(rec.context["testlens.supported"], true, "a Python file is supported");
@@ -275,6 +277,23 @@ async function tourChecks(stub) {
   await vscode.commands.executeCommand("testlens.tourStop");
   eq(rec.stoppedSessions.length, 2, "starting a tour stops the one before; Stop the tour stops its debug session");
   eq(last().status, "finished", "and the view says it ended");
+}
+
+/* ---- where indexes are kept: one folder for every VS Code of the user (desktop, and a tunnel's server) ---- */
+function storeChecks(tmp) {
+  var store = require("../src/core/store");
+  eq([store.indexDir("", {}, "/home/u"), store.indexDir("", { XDG_CACHE_HOME: "/c" }, "/home/u"), store.indexDir("~/ix", {}, "/home/u")],
+    ["/home/u/.cache/testlens/indexes", "/c/testlens/indexes", "/home/u/ix"], "indexes in the user's cache folder, or the setting's (~ expanded)");
+  var shared = path.join(tmp, "shared"), own = path.join(tmp, "own-desktop");
+  fs.mkdirSync(own, { recursive: true });
+  var old = new store.Store(own);                                        /* an index kept the old way, before */
+  fs.writeFileSync(old.path(SAMPLE, "python"), JSON.stringify({ version: 1, tests: [{ id: "t" }], files: {} }));
+  var desktop = new store.Store(shared, own), tunnel = new store.Store(shared, path.join(tmp, "own-tunnel"));
+  eq(desktop.get(SAMPLE, "python").tests[0].id, "t", "an index kept the old way is moved to the shared folder, not made again");
+  eq(tunnel.get(SAMPLE, "python").tests[0].id, "t", "and the tunnel's VS Code finds it there");
+  var later = { version: 1, tests: [{ id: "t" }, { id: "u" }], files: {} };
+  tunnel.save(SAMPLE, "python", later);
+  eq(desktop.get(SAMPLE, "python").tests.length, 2, "indexing in one updates the other");
 }
 
 /* ---- which Python runs the tests ---- */

@@ -260,6 +260,7 @@ Tracing uses `sys.settrace`, so it slows only the traced tests. Values are `repr
 |---|---|---|
 | `testlens.codeLens` | true | the counts above functions |
 | `testlens.hover` | true | the count in a line's hover |
+| `testlens.indexDir` | "" | where test indexes are kept; empty: `~/.cache/testlens/indexes`, shared by your VS Codes on the machine |
 | `testlens.examples.doctests` | true | doctests count as examples |
 | `testlens.examples.outcomes` | true | the outcomes CodeLens above functions with tests |
 | `testlens.trace.maxTests` | 25 | tests traced by *trace all* |
@@ -374,7 +375,10 @@ Reload Window*). Nothing is built: VS Code reads `src/` as it is.
 editor, and extensions run on the machine, in the VS Code server of the user who started the tunnel (`code tunnel`).
 That user runs `./install.sh`, which links TestLens into `~/.vscode-server/extensions` too. Python, pytest,
 coverage and the project's environment are the machine's, as on the desktop; the Python and Python Debugger
-extensions must be installed in the tunnel too (*Install in Tunnel* in the Extensions view).
+extensions must be installed in the tunnel too (*Install in Tunnel* in the Extensions view). The test indexes are
+shared: they are kept in `~/.cache/testlens/indexes` (`testlens.indexDir`), one per project folder, so the desktop
+and the browser use the same index, and indexing in either updates both. An index an older TestLens kept in VS
+Code's own storage is moved there the first time it is needed.
 
 ## Checking
 

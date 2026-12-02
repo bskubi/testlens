@@ -181,6 +181,11 @@
           "default": true,
           "description": "In a line's hover, how many tests run it."
         },
+        "testlens.indexDir": {
+          "type": "string",
+          "default": "",
+          "description": "The folder the test indexes are kept in. Empty: ~/.cache/testlens/indexes (or $XDG_CACHE_HOME/testlens/indexes), shared by every VS Code of yours on this machine, the desktop's and the one a browser reaches through a Remote Tunnel, so indexing in one updates them all."
+        },
         "testlens.examples.doctests": {
           "type": "boolean",
           "default": true,

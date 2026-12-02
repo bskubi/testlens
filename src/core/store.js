@@ -12,26 +12,57 @@
 "use strict";
 var fs = require("fs"), path = require("path"), crypto = require("crypto");
 
-function Store(dir) {
+/* The indexes live in one folder shared by every VS Code of the user on this machine (the desktop's, and the server's
+   a browser reaches through a Remote Tunnel), named by the project folder's real path: indexing in one updates
+   them all. legacy: the folder an index was kept in before (this VS Code's own storage for the workspace); an index
+   found only there is moved over, so it need not be made again. */
+function Store(dir, legacy) {
   this.dir = dir;
+  this.legacy = legacy || null;
   this.cache = {};
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { /* the first write says why */ }
+}
+
+function name(folderPath, adapterId) {
+  return "index-" + adapterId + "-" + crypto.createHash("sha1").update(folderPath).digest("hex").slice(0, 12) + ".json";
 }
 
 Store.prototype.path = function (folderPath, adapterId) {
-  var h = crypto.createHash("sha1").update(folderPath).digest("hex").slice(0, 12);
-  return path.join(this.dir, "index-" + adapterId + "-" + h + ".json");
+  return path.join(this.dir, name(real(folderPath), adapterId));
 };
 
-/* The index, or null if there is none yet; re-read when the file changes. */
+/* The index, or null if there is none yet; re-read when the file changes (another VS Code may have written it). */
 Store.prototype.get = function (folderPath, adapterId) {
   var p = this.path(folderPath, adapterId), st;
-  try { st = fs.statSync(p); } catch (e) { return null; }
+  try { st = fs.statSync(p); } catch (e) {
+    if (!this.adopt(folderPath, adapterId, p)) return null;
+    try { st = fs.statSync(p); } catch (e2) { return null; }
+  }
   var c = this.cache[p];
-  if (c && c.mtime === st.mtimeMs) return c.index;
+  var stamp = st.mtimeMs + ":" + st.ino + ":" + st.size;      /* each write is a rename: a new inode, even within the
+  if (c && c.stamp === stamp) return c.index;                   same tick of the file system's clock */
   var index = JSON.parse(fs.readFileSync(p, "utf8"));
-  this.cache[p] = { mtime: st.mtimeMs, index: index };
+  this.cache[p] = { stamp: stamp, index: index };
   return index;
 };
+
+/* An index from before indexes were shared (in this VS Code's own storage, named by the folder path as given),
+   copied to the shared folder. */
+Store.prototype.adopt = function (folderPath, adapterId, to) {
+  if (!this.legacy) return false;
+  var from = path.join(this.legacy, name(folderPath, adapterId));
+  try {
+    fs.copyFileSync(from, to + ".tmp");
+    fs.renameSync(to + ".tmp", to);
+    return true;
+  } catch (e) { return false; }
+};
+
+/* Where indexes are kept: the setting, else the user's cache folder ($XDG_CACHE_HOME, or ~/.cache), testlens/indexes. */
+function indexDir(setting, env, home) {
+  if (setting) return setting.replace(/^~(?=$|[\\/])/, home);
+  return path.join(env.XDG_CACHE_HOME || path.join(home, ".cache"), "testlens", "indexes");
+}
 
 function real(p) {
   try { return fs.realpathSync(p); } catch (e) { return p; }
@@ -168,5 +199,5 @@ function reaching(index, file, outcome) {
   return entry.lines[String(outcome.line)] || [];
 }
 
-module.exports = { Store: Store, merge: merge, testsFor: testsFor, linesRun: linesRun, stale: stale, real: real, sha1: sha1,
+module.exports = { Store: Store, indexDir: indexDir, merge: merge, testsFor: testsFor, linesRun: linesRun, stale: stale, real: real, sha1: sha1,
   isExample: isExample, examplesFirst: examplesFirst, reaching: reaching };

@@ -35,9 +35,8 @@ var outcomeLine = null;  /* the decoration marking the outcome active in the out
 
 function activate(context) {
   log = vscode.window.createOutputChannel("TestLens");
-  var dir = (context.storageUri || context.globalStorageUri).fsPath;
-  fs.mkdirSync(dir, { recursive: true });
-  theStore = new store.Store(dir);
+  var own = (context.storageUri || context.globalStorageUri).fsPath;        /* where indexes were kept before */
+  theStore = new store.Store(store.indexDir(vscode.workspace.getConfiguration("testlens").get("indexDir"), process.env, os.homedir()), own);
   docs = new Docs(path.join(context.globalStorageUri.fsPath, "docs"), log);
   adapters.all.forEach(function (a) { if (a.setLog) a.setLog(log); });
   inline = new Inline();
