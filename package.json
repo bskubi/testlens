@@ -31,8 +31,7 @@
     "onCommand:testlens.showLog",
     "onCommand:testlens.startTour",
     "onCommand:testlens.tourNext",
-    "onCommand:testlens.tourStop",
-    "onView:testlens.tour"
+    "onCommand:testlens.tourStop"
   ],
   "contributes": {
     "commands": [
@@ -270,24 +269,6 @@
           "description": "Debugging steps through this project's code only, not into libraries or pytest's own code (false: into everything)."
         }
       }
-    },
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "testlens",
-          "title": "TestLens",
-          "icon": "media/tour.svg"
-        }
-      ]
-    },
-    "views": {
-      "testlens": [
-        {
-          "type": "webview",
-          "id": "testlens.tour",
-          "name": "Tour"
-        }
-      ]
     }
   }
 }

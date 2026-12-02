@@ -1,5 +1,6 @@
 /* Tours: a test written as a tour (the `tour` fixture of python/testlens_tour) run under the debugger, which stops
-   at each of its steps; this view shows the step's narration and values beside the code, and Next continues.
+   at each of its steps; this panel, an editor tab beside the code (so the Run and Debug view and the Debug Console
+   stay open with it), shows the step's narration and values, and Next continues.
 
    The test writes its state to a JSON file as it goes (the steps declared, each one reached with its narration
    rendered from the program's values, and at the end the steps that never happened). This file watches the debug
@@ -10,32 +11,40 @@
 var vscode = require("vscode");
 var fs = require("fs"), path = require("path"), os = require("os");
 
-function TourView(handlers) {
+function TourView(handlers, icon) {
   this.handlers = handlers;         /* {open(file, line)} */
-  this.view = null;
+  this.icon = icon;                 /* the panel's tab icon (a file path), if any */
+  this.panel = null;
   this.run = null;                  /* the tour running: {name, test, state, session, threadId, seen, status, at, ...} */
-  this.last = null;                 /* what the view shows, for a view opened after the tour started */
+  this.last = null;                 /* what the panel shows, for a panel opened (or reopened) after the tour started */
 }
 
-/* ---- the view ---- */
+/* ---- the panel ---- */
 
-TourView.prototype.resolveWebviewView = function (view) {
+/* The tour's panel, beside the code: made, or brought forward without taking the focus. */
+TourView.prototype.show = function () {
+  if (this.panel) { this.panel.reveal(vscode.ViewColumn.Beside, true); return this.panel; }
   var self = this;
-  this.view = view;
-  view.webview.options = { enableScripts: true };
-  view.webview.html = page();
-  view.webview.onDidReceiveMessage(function (m) {
+  var p = this.panel = vscode.window.createWebviewPanel("testlens.tour", "Tour", { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+    { enableScripts: true, retainContextWhenHidden: true });
+  if (this.icon) p.iconPath = vscode.Uri.file(this.icon);
+  p.webview.html = page();
+  p.webview.onDidReceiveMessage(function (m) {
     if (m.cmd === "next") self.next();
     else if (m.cmd === "stop") self.stop();
     else if (m.cmd === "open" && m.file) self.handlers.open(m.file, m.line || 1);
-    else if (m.cmd === "ready" && self.last) view.webview.postMessage(self.last);
+    else if (m.cmd === "ready" && self.last) p.webview.postMessage(self.last);
   });
-  if (view.onDidDispose) view.onDidDispose(function () { self.view = null; });
+  p.onDidDispose(function () { if (self.panel === p) self.panel = null; });
+  return p;
 };
 
 TourView.prototype.post = function (data) {
   this.last = data;
-  if (this.view) this.view.webview.postMessage(data);
+  if (this.panel) {
+    this.panel.title = data.status === "finished" ? "Tour (ended)" : data.at ? "Tour: step " + data.at : "Tour";
+    this.panel.webview.postMessage(data);
+  }
 };
 
 /* ---- a tour's run ---- */
@@ -46,8 +55,8 @@ TourView.prototype.start = async function (ctx) {
   var config = await ctx.adapter.tourConfig({ folder: ctx.folder, index: ctx.index, test: ctx.test, state: state });
   this.run = { name: config.name, test: ctx.test, state: state, session: null, threadId: null, seen: 0, status: "starting",
     at: null, pausedAt: null };
+  this.show();
   this.refresh();
-  await vscode.commands.executeCommand("testlens.tour.focus").then(function () {}, function () {});
   var started = await vscode.debug.startDebugging(ctx.folder, config);
   if (!started) { this.run.status = "failed"; this.refresh(); return false; }
   var self = this, run = this.run;

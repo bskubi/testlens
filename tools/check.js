@@ -176,7 +176,7 @@ async function main() {
   await interpreterChecks(stub, OPTS);
 }
 
-/* ---- tours: Start tour, the launch, and the Tour view following the debug session ---- */
+/* ---- tours: Start tour, the launch, and the Tour panel following the debug session ---- */
 async function tourChecks(stub) {
   var vscode = stub.vscode, rec = stub.rec;
   var TOURS = path.join(SAMPLE, "tours", "test_tours.py");
@@ -191,8 +191,6 @@ async function tourChecks(stub) {
   var stats = (await rec.lensProvider.provideCodeLenses(stub.doc(STATS))).filter(function (l) { return l.command.command === "testlens.startTour"; });
   eq(stats.length, 0, "not above other functions");
 
-  var v = stub.showView("testlens.tour");
-  check(/No tour is running/.test(v.webview.html) && v.webview.options.enableScripts, "the Tour view before a tour");
   stub.open(TOURS, 10);
   var T = "tours/test_tours.py::test_zscore_tour";
   var config = await vscode.commands.executeCommand("testlens.startTour", { test: T });
@@ -200,7 +198,11 @@ async function tourChecks(stub) {
   eq([config.name, config.args[0], config.env.TESTLENS_TOUR_TEST, config.rules, path.basename(config.program)],
     ["TestLens tour: " + T, T, T, [{ module: "testlens_tour", include: false }], "run_tests.py"],
     "the tour runs the test under the debugger, telling the plugin where to write its state; the tour's own code is not stepped into");
-  check(rec.focused.indexOf("testlens.tour.focus") >= 0, "the Tour view comes forward");
+  var v = rec.panels.filter(function (p) { return p.id === "testlens.tour"; }).pop();
+  check(!!v, "a Tour panel opens");
+  eq([v.shown.viewColumn, v.shown.preserveFocus, v.options.enableScripts, v.options.retainContextWhenHidden],
+    [vscode.ViewColumn.Beside, true, true, true], "beside the code, leaving the focus there (the Run and Debug view and the Debug Console stay open)");
+  check(/No tour is running|class="status"|render\(/.test(v.webview.html), "with the tour page");
   function last() { return v.posted[v.posted.length - 1]; }
   eq(last().status, "starting", "starting");
 
@@ -216,10 +218,11 @@ async function tourChecks(stub) {
   write([r1]);
   stub.dap({ type: "event", event: "stopped", body: { reason: "breakpoint", threadId: 7 } });
   var m = last();
+  eq(v.title, "Tour: step 1", "the tab says the step");
   eq([m.status, m.at, m.next, m.intro, m.steps[0].reached.say, m.steps[0].reached.values[0][2]],
     ["paused", 1, 2, "normalize puts values on a common scale.", "normalize is called with [1.0, 2.0, 3.0].", "[1.0, 2.0, 3.0]"],
     "stopped at step 1: its narration and values, step 2 next");
-  v.send({ cmd: "next" });
+  v.post({ cmd: "next" });
   var session = rec.sessions[rec.sessions.length - 1].session;
   eq(session.requests[session.requests.length - 1], ["continue", { threadId: 7 }], "Next continues the stopped thread");
   stub.dap({ type: "event", event: "continued", body: { threadId: 7 } });
@@ -239,12 +242,14 @@ async function tourChecks(stub) {
   write([r1, r2], true, [3]);
   stub.dap({ type: "event", event: "terminated" });
   m = last();
-  eq([m.status, m.done, m.missed], ["finished", true, [3]], "the test ended with step 3 never reached: the tour is out of date");
+  eq([m.status, m.done, m.missed, v.title], ["finished", true, [3], "Tour (ended)"], "the test ended with step 3 never reached: the tour is out of date");
   var view = require("../src/core/tour").page();
   check(/never happened"\}: the tour is out of date/.test(view) && /all \$\{total\} steps happened/.test(view), "the view says either");
 
   /* a second tour replaces the first; Stop the tour stops its session */
+  var panels = rec.panels.length;
   config = await vscode.commands.executeCommand("testlens.startTour", { test: "tours/test_tours.py::test_unknown_method_tour" });
+  eq([rec.panels.length, v.revealed > 0], [panels, true], "a second tour reuses the panel, bringing it forward");
   await vscode.commands.executeCommand("testlens.tourStop");
   eq(rec.stoppedSessions.length, 2, "starting a tour stops the one before; Stop the tour stops its debug session");
   eq(last().status, "finished", "and the view says it ended");

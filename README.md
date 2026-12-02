@@ -123,10 +123,11 @@ Each step names a function (a dotted name, or the function itself) and one event
 `{x.shape}`), and `show` lists values to show in a table. Steps happen in the order they are written.
 
 **Start tour** (a CodeLens above each test that takes the `tour` fixture, or the play button in the test picker)
-runs the test under the debugger and opens the **Tour** view (in the TestLens bar on the left; drag it to the
-secondary side bar to keep it beside the code). At each step the view shows its narration and values, and the
-Debug Console is a REPL at that moment, so you can look further. **Next** continues to the next step. Your own
-breakpoints still stop: the view then says where you are and which step is next. Stepping by hand works too, and a
+runs the test under the debugger and opens a **Tour** panel: an editor tab beside the code, so that the Run and
+Debug view, the Debug Console and the code stay open with it. At each step the panel shows its narration and values
+(its tab says which step), and the Debug Console is a REPL at that moment, so you can look further. **Next**
+continues to the next step. Your own breakpoints still stop: the panel then says where you are and which step is
+next. Stepping by hand works too, and a
 step you step onto is shown as that step. A tour cannot go back.
 
 **Tours do not go stale quietly.** Under plain pytest, a step that never happens fails the test ("the tour is out of

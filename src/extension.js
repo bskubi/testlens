@@ -55,7 +55,7 @@ function activate(context) {
     return v;
   }
   view = makeView("trace");             /* the calls of the code, test by test */
-  tourView = new TourView({ open: openAt });
+  tourView = new TourView({ open: openAt }, path.join(context.extensionPath || path.join(__dirname, ".."), "media", "tour.svg"));
   callsView = makeView("calls");        /* what the code calls, with the docs of each */
   lensEvents = new vscode.EventEmitter();
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
@@ -93,7 +93,6 @@ function activate(context) {
     vscode.commands.registerCommand("testlens.startTour", function (arg) { return startTour(arg); }),
     vscode.commands.registerCommand("testlens.tourNext", function () { return tourView.next(); }),
     vscode.commands.registerCommand("testlens.tourStop", function () { return tourView.stop(); }),
-    vscode.window.registerWebviewViewProvider("testlens.tour", tourView, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.debug.registerDebugAdapterTrackerFactory("*", { createDebugAdapterTracker: function (s) { return tourView.tracker(s); } }),
     vscode.languages.registerCodeLensProvider(selector, { provideCodeLenses: provideCodeLenses, onDidChangeCodeLenses: lensEvents.event }),
     vscode.languages.registerHoverProvider(selector, { provideHover: provideHover }),
@@ -309,7 +308,7 @@ async function provideCodeLenses(doc) {
     var tour = tourOf(c, doc, f);
     if (tour) {
       lenses.push(new vscode.CodeLens(range, { title: "$(play-circle) Start tour", command: "testlens.startTour", arguments: [{ test: tour }],
-        tooltip: "Run this test under the debugger, stopping at each step of its tour, with the step's explanation in the Tour view" }));
+        tooltip: "Run this test under the debugger, stopping at each step of its tour, with the step's explanation in a Tour panel beside the code" }));
     }
     var failing = tests.filter(function (t) { return t.test.outcome === "failed"; }).length;
     var examples = tests.filter(function (t) { return store.isExample(t.test, doctests); }).length;

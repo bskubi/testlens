@@ -186,12 +186,13 @@ function make(opts) {
         rec.picks.push(qp);
         return qp;
       },
-      createWebviewPanel: function (id, title) {
+      createWebviewPanel: function (id, title, shown, options) {
         var recv = [], disp = [];
         var p = {
-          title: title, posted: [],
+          id: id, title: title, posted: [], shown: shown, options: options, revealed: 0,
           webview: { html: "", onDidReceiveMessage: listener(recv), postMessage: function (m) { p.posted.push(m); return Promise.resolve(true); } },
-          onDidDispose: listener(disp), reveal: function () {}, post: function (m) { recv.forEach(function (f) { f(m); }); }
+          onDidDispose: listener(disp), reveal: function () { p.revealed++; }, post: function (m) { recv.forEach(function (f) { f(m); }); },
+          dispose: function () { disp.forEach(function (f) { f(); }); }
         };
         rec.panels.push(p);
         return p;
