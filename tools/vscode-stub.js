@@ -190,7 +190,8 @@ function make(opts) {
         var recv = [], disp = [];
         var p = {
           id: id, title: title, posted: [], shown: shown, options: options, revealed: 0,
-          webview: { html: "", onDidReceiveMessage: listener(recv), postMessage: function (m) { p.posted.push(m); return Promise.resolve(true); } },
+          webview: { html: "", onDidReceiveMessage: listener(recv), postMessage: function (m) { p.posted.push(m); return Promise.resolve(true); },
+            asWebviewUri: function (u) { return { toString: function () { return "webview:" + u.fsPath; } }; } },
           onDidDispose: listener(disp), reveal: function () { p.revealed++; }, post: function (m) { recv.forEach(function (f) { f(m); }); },
           dispose: function () { disp.forEach(function (f) { f(); }); }
         };

@@ -37,6 +37,8 @@ import time
 
 import pytest
 
+from . import chart
+from . import chart as _chart
 from . import watch as W
 
 STATE_ENV, TEST_ENV = "TESTLENS_TOUR_STATE", "TESTLENS_TOUR_TEST"
@@ -46,6 +48,16 @@ _repr = reprlib.Repr()
 _repr.maxstring = _repr.maxother = 400
 _repr.maxlist = _repr.maxtuple = _repr.maxdict = _repr.maxset = 12
 _repr.maxlevel = 3
+
+
+def _freeze(v):
+    """A copy of a value as it is now (a recording keeps it while the program goes on changing it)."""
+    tolist = getattr(v, "tolist", None)
+    if tolist is not None:
+        return tolist()
+    if isinstance(v, (list, tuple, set, range)):
+        return [_freeze(x) for x in v]
+    return v
 
 
 class TourError(Exception):
@@ -90,28 +102,95 @@ def _resolve(target):
     code = getattr(fn, "__code__", None)
     if code is None:
         raise TourError(f"{target!r} is not a Python function")
-    return code, f"{fn.__module__}.{fn.__qualname__}"
+    return code, f"{fn.__module__}.{fn.__qualname__}", fn
 
 
 class Step:
-    def __init__(self, n, target, kind, name, exc, nth, say, show):
+    def __init__(self, n, target, kind, name, exc, nth, say, show, at=None, chart=None, plot=None, diagrams=None):
         self.n, self.kind, self.name, self.exc, self.nth, self.say, self.show = n, kind, name, exc, nth, say, list(show)
-        self.code, self.qualname = _resolve(target)
+        self.code, self.qualname, self.fn = _resolve(target)
+        self.at, self.chart, self.plot = at, chart, plot
         self.lines = set()
+        local = set(self.code.co_varnames) | set(self.code.co_cellvars) | set(self.code.co_freevars)
         if kind == "sets":
             self.lines = W.storing_lines(self.code, name)
             if not self.lines:
                 raise TourError(f"step {n}: {self.qualname} never sets {name}")
+        if kind == "record" and name not in local:
+            raise TourError(f"step {n}: {self.qualname} has no variable {name} to record")
+        if chart is not None:
+            if not isinstance(chart, _chart.Chart):
+                raise TourError(f"step {n}: chart= takes a chart (testlens_tour.chart.bars(...) and the like)")
+            known = local | {"returned", "raised"} | set(self.fn.__globals__) | _chart.BUILTINS
+            unknown = sorted(chart.names() - known)
+            if unknown:
+                raise TourError(f"step {n}: the chart uses {', '.join(unknown)}, which {self.qualname} does not have")
+        if plot is not None and not callable(plot):
+            raise TourError(f"step {n}: plot= takes a function of the values (v.name), drawing a matplotlib figure")
+        if at is not None:
+            d, _, node = at.partition(":")
+            if d not in (diagrams or {}):
+                raise TourError(f"step {n}: at={at!r} names no diagram of the tour (tour.diagram declares one)")
+            nodes = diagrams[d]["nodes"]
+            if node and nodes is not None and node not in nodes:
+                raise TourError(f"step {n}: diagram {d} has no node {node} (it has {', '.join(sorted(nodes))})")
 
     def describe(self) -> str:
         what = {"sets": f"sets {self.name}", "starts": "is called", "returns": "returns",
-                "raises": f"raises {getattr(self.exc, '__name__', self.exc)}"}[self.kind]
+                "raises": f"raises {getattr(self.exc, '__name__', self.exc)}",
+                "record": f"returns, recording {self.name}"}[self.kind]
         nth = "" if self.nth == 1 else f" (time {self.nth})"
         return f"when {self.qualname} {what}{nth}"
 
     def as_json(self) -> dict:
         return {"n": self.n, "describe": self.describe(), "say": self.say, "file": self.code.co_filename,
-                "line": self.code.co_firstlineno}
+                "line": self.code.co_firstlineno, "at": self.at}
+
+
+MERMAID_WORDS = {"graph", "flowchart", "subgraph", "end", "classDef", "class", "style", "click", "linkStyle", "direction",
+                 "LR", "RL", "TD", "TB", "BT", "default"}
+
+
+def _mermaid_nodes(text: str):
+    """The node ids of a Mermaid flowchart (None for other kinds of diagram: their parts are not checked)."""
+    import re
+    lines = [l.strip() for l in text.strip().splitlines() if l.strip() and not l.strip().startswith("%%")]
+    if not lines or not re.match(r"(graph|flowchart)\b", lines[0]):
+        return None
+    nodes = set()
+    for line in lines[1:]:
+        if re.match(r"(classDef|class|style|click|linkStyle|direction)\b", line):
+            continue
+        line = re.sub(r"\|[^|]*\|", " ", line)                                    # edge labels: -->|text|
+        line = re.sub(r"(--|==|-\.)\s+[^-=.>]+?\s+(-->|---|==>|\.->)", " --> ", line)     # and -- text -->
+        line = re.sub(r'"[^"]*"', " ", line)
+        for _ in range(3):                                                         # node labels, nested shapes
+            line = re.sub(r"(\[[^\[\]]*\]|\([^()]*\)|\{[^{}]*\}|(?<=\w)>[^\]]*\])", " ", line)   # id>label]: asymmetric
+        line = re.sub(r":::\w+", " ", line)
+        for word in re.findall(r"[A-Za-z_][\w-]*", line):
+            if word not in MERMAID_WORDS:
+                nodes.add(word)
+    return nodes
+
+
+def _svg_of(plot, values: dict) -> str:
+    """A matplotlib figure (or axes) drawn by plot(v) as SVG text."""
+    import io
+    import sys as _sys
+    import types
+    if "matplotlib.pyplot" not in _sys.modules:
+        import matplotlib
+        matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    out = plot(types.SimpleNamespace(**values))
+    fig = getattr(out, "figure", None) if out is not None and not hasattr(out, "savefig") else out
+    if fig is None:
+        fig = plt.gcf()
+    buf = io.StringIO()
+    fig.savefig(buf, format="svg", bbox_inches="tight")
+    plt.close(fig)
+    text = buf.getvalue()
+    return text[text.find("<svg"):]
 
 
 class _Values(dict):
@@ -146,13 +225,16 @@ class Tour:
         self.live = self.state_path is not None
         self.steps: list = []
         self.reached: list = []
+        self.diagrams: dict = {}
+        self.stale: list = []                        # charts or plots that could not be drawn
+        self.frames: dict = {}                       # a recording step's frames so far, per call (frame id)
         self.intro_text = None
         self.problems: list = []
         self.seq = 0
         self.watch = None
         if W.available():
             try:
-                self.watch = W.Watch(self._reached, stop=self.live)
+                self.watch = W.Watch(self._reached, stop=self.live, snap=self._snap)
             except RuntimeError as e:
                 self.problems.append(f"the tour's steps are not watched: {e}")
         elif self.live:
@@ -164,17 +246,33 @@ class Tour:
         self._write()
         return self
 
+    def diagram(self, name: str, mermaid: str) -> "Tour":
+        """A Mermaid diagram the tour's steps can point into (at="name:node" lights the node up)."""
+        self.diagrams[name] = {"text": mermaid.strip(), "nodes": _mermaid_nodes(mermaid)}
+        self._write()
+        return self
+
+    def record(self, target, name: str, *, chart=None, say: str = "", show=(), nth: int = 1, at=None) -> "Tour":
+        """A step that records `name` every time it changes in a call of `target` (the nth), and happens when that
+        call returns: the chart is drawn for every change, and the tour panel plays them."""
+        if chart is None:
+            raise TourError("a recording needs chart= (what to draw for each change)")
+        return self._add(target, "record", name, None, nth, say, show, at, chart, None)
+
     def when(self, target, *, sets: str | None = None, starts: bool = False, returns: bool = False, raises=None,
-             nth: int = 1, say: str = "", show=()) -> "Tour":
+             nth: int = 1, say: str = "", show=(), at=None, chart=None, plot=None) -> "Tour":
         chosen = [k for k, v in (("sets", sets), ("starts", starts), ("returns", returns), ("raises", raises)) if v]
         if len(chosen) != 1:
             raise TourError("a step names one event: sets=, starts=, returns= or raises=")
         kind = chosen[0]
         if kind == "raises" and not (isinstance(raises, type) and issubclass(raises, BaseException)):
             raise TourError("raises= takes an exception class")
+        return self._add(target, kind, sets, raises, nth, say, show, at, chart, plot)
+
+    def _add(self, target, kind, name, exc, nth, say, show, at, chart, plot) -> "Tour":
         if isinstance(show, str):
             show = [show]
-        step = Step(len(self.steps) + 1, target, kind, sets, raises, int(nth), say, show)
+        step = Step(len(self.steps) + 1, target, kind, name, exc, int(nth), say, show, at, chart, plot, self.diagrams)
         self.steps.append(step)
         self._write()
         if self.watch is not None:
@@ -184,15 +282,60 @@ class Tour:
     def _reached(self, step, frame, extra: dict) -> None:
         values = dict(frame.f_locals)
         values.update(extra)
-        stop_frame = frame.f_back if step.kind == "returns" or ("returned" in extra and step.kind == "sets") else frame
+        stop_frame = frame.f_back if step.kind in ("returns", "record") or ("returned" in extra and step.kind == "sets") else frame
         where = {"file": stop_frame.f_code.co_filename, "line": stop_frame.f_lineno, "func": stop_frame.f_code.co_qualname} \
             if stop_frame is not None else None
         if "raised_at" in extra:                     # it stops where the exception is caught; this is where it began
             where = {"file": extra["raised_at"][0], "line": extra["raised_at"][1], "func": frame.f_code.co_qualname,
                      "raised": True}
         shown = [[n, _typename(values[n]), _show(values[n])] if n in values else [n, "", "(not set here)"] for n in step.show]
-        self.reached.append({"step": step.n, "say": _render(step.say, values), "where": where, "values": shown})
+        entry = {"step": step.n, "say": _render(step.say, values), "where": where, "values": shown, "at": step.at}
+        try:
+            if step.kind == "record":
+                frames = self.frames.pop(extra.get("frame_id"), [])
+                entry["frames"] = len(frames)
+                if frames:
+                    entry["chart"] = step.chart.spec(frames)
+                else:
+                    self._stale(step, f"{step.name} never changed in the call")
+            elif step.chart is not None:
+                entry["chart"] = step.chart.spec([step.chart.evaluate(values, step.fn.__globals__)])
+            if step.plot is not None:
+                try:
+                    import matplotlib  # noqa: F401
+                except ImportError:            # not the tour's fault: the figure is left out, the tour goes on
+                    self.problems.append(f"step {step.n}'s figure needs matplotlib, which is not installed here")
+                else:
+                    entry["plot"] = _svg_of(step.plot, values)
+        except Exception as e:
+            self._stale(step, f"{type(e).__name__}: {e}")
+        self.reached.append(entry)
         self._write()
+
+    def _stale(self, step, why: str) -> None:
+        self.stale.append(f"step {step.n} cannot be drawn: {why}")
+        self.problems.append(self.stale[-1])
+
+    def _snap(self, step, frame) -> None:
+        """A line of a recorded call: if the recorded variable changed, keep the chart's columns at this moment."""
+        values = frame.f_locals
+        if step.name not in values:
+            return
+        key = id(frame)
+        now = _chart._list(values[step.name])
+        frames = self.frames.setdefault(key, [])
+        last = getattr(step, "_last", {})
+        if last.get(key) == now:
+            return
+        last[key] = now
+        step._last = last
+        try:
+            cols = step.chart.evaluate(dict(values), step.fn.__globals__)
+        except Exception as e:
+            if not any(x.startswith(f"step {step.n} ") for x in self.stale):
+                self._stale(step, str(e))
+            return
+        frames.append({k: _freeze(v) for k, v in cols.items()})
 
     def missed(self) -> list:
         done = {r["step"] for r in self.reached}
@@ -205,15 +348,16 @@ class Tour:
         self.done = True
         self._write(done=True)
         missed = self.missed()
-        if passed and self.watch is not None and missed:
-            pytest.fail("the tour is out of date: " + "; ".join(f"step {s.n} never happened ({s.describe()})" for s in missed),
-                        pytrace=False)
+        if passed and self.watch is not None and (missed or self.stale):
+            pytest.fail("the tour is out of date: " + "; ".join(
+                [f"step {s.n} never happened ({s.describe()})" for s in missed] + self.stale), pytrace=False)
 
     def _write(self, done: bool = False) -> None:
         if not self.state_path:
             return
         self.seq += 1
         data = {"version": 1, "test": self.nodeid, "seq": self.seq, "time": time.time(), "intro": self.intro_text,
+                "diagrams": {k: v["text"] for k, v in self.diagrams.items()},
                 "steps": [s.as_json() for s in self.steps], "reached": self.reached, "done": done,
                 "missed": [s.n for s in self.missed()] if done else [], "problems": self.problems}
         tmp = self.state_path + ".tmp"

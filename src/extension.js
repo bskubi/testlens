@@ -55,7 +55,7 @@ function activate(context) {
     return v;
   }
   view = makeView("trace");             /* the calls of the code, test by test */
-  tourView = new TourView({ open: openAt }, path.join(context.extensionPath || path.join(__dirname, ".."), "media", "tour.svg"));
+  tourView = new TourView({ open: openAt }, path.join(context.extensionPath || path.join(__dirname, ".."), "media"));
   callsView = makeView("calls");        /* what the code calls, with the docs of each */
   lensEvents = new vscode.EventEmitter();
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);

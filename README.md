@@ -130,6 +130,46 @@ continues to the next step. Your own breakpoints still stop: the panel then says
 next. Stepping by hand works too, and a
 step you step onto is shown as that step. A tour cannot go back.
 
+**Pictures.** A step can show a diagram, a chart of the program's values, or a figure, all written compactly in
+forms language models write well:
+
+```python
+from testlens_tour import chart
+
+tour.diagram("flow", """
+flowchart LR
+  levels[pooled levels] --> scores[each gap's score] --> breaks[breaks] --> windows[windows]
+""")
+tour.when(windows.find_breaks, sets="score", at="flow:scores",              # the diagram, with this node lit up
+          chart=chart.bars(y="score", rule="delta"), say=...)              # a chart of the values at that moment
+tour.record(windows.pick_breaks, "taken", at="flow:breaks",                 # an animation: the chart at every change
+            chart=chart.points(x="mid", y="score[candidates]", marks="taken"), say=...)
+tour.when(windows.adaptive_windows, returns=True, plot=draw_tiles, say=...) # a matplotlib figure: draw_tiles(v) uses v.pos ...
+```
+
+- **Diagrams** are [Mermaid](https://mermaid.js.org): `tour.diagram(name, text)`, and `at="name:node"` on a step
+  lights that node up, so the diagram follows the tour. A flowchart's nodes are checked: naming one it does not have
+  fails the test.
+- **Charts** are [Vega-Lite](https://vega.github.io/vega-lite/), drawn from the values at the step's moment. A field
+  is a Python expression over the function's variables (`"m / n"`, `"pos[breaks]"`,
+  `"[len(v) for v in out.values()]"`, `returned`). The shortcuts `chart.bars`, `chart.line`, `chart.points`,
+  `chart.track` (values along a genome, or one coloured strip) and `chart.heatmap` take `marks=` (red vertical lines
+  at these x values), `rule=` (a dashed horizontal line) and `title=`. `chart.vega(spec, **columns)` takes any
+  Vega-Lite spec, with rows made from the columns given. A field naming a variable the function does not have fails
+  the test when the step is declared; one that cannot be computed at the moment fails it when it happens.
+- **Recordings** (`tour.record(function, "variable", chart=...)`) keep the chart's values every time the variable
+  changes in a call (without stopping), and happen when the call returns. The panel plays them, with a frame slider:
+  a greedy loop choosing, a fit converging, a table filling.
+- **Figures**: `plot=f`, where `f(v)` draws with matplotlib from the values (`v.name`) and returns the figure. It
+  runs in the test's process, on the real objects, at the step's moment. Without matplotlib installed, the figure is
+  left out and the tour goes on.
+
+The panel draws them with Mermaid and Vega-Lite bundled in the extension (`media/vendor`), so it needs no network.
+
+A step that returns (`returns=True`, or a recording) stops on the caller's next line, so put the call before
+another line of the test (an assert): a call on the test's last line has no line after it to stop on, and the
+panel says so.
+
 **Tours do not go stale quietly.** Under plain pytest, a step that never happens fails the test ("the tour is out of
 date: step 3 never happened"). So does a step whose function does not exist or never sets the variable it names.
 That keeps the narration honest in a way comments are not.

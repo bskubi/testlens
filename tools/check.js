@@ -18,7 +18,7 @@ function eq(a, b, what) { check(JSON.stringify(a) === JSON.stringify(b), what + 
 (function walk(d) {
   fs.readdirSync(d).forEach(function (f) {
     var p = path.join(d, f);
-    if (f === "node_modules" || f === "sample" || f[0] === ".") return;
+    if (f === "node_modules" || f === "sample" || f === "vendor" || f[0] === ".") return;
     if (fs.statSync(p).isDirectory()) walk(p);
     else if (/\.js$/.test(f)) {
       try { cp.execFileSync(process.execPath, ["--check", p], { stdio: "pipe" }); n++; }
@@ -184,10 +184,12 @@ async function tourChecks(stub) {
   d.setText(fs.readFileSync(TOURS, "utf8"));
   var lenses = (await rec.lensProvider.provideCodeLenses(d)).filter(function (l) { return l.command.command === "testlens.startTour"; });
   eq(lenses.map(function (l) { return [l.range.start.line + 1, l.command.title, l.command.arguments[0].test]; }), [
-    [9, "$(play-circle) Start tour", "tours/test_tours.py::test_zscore_tour"],
-    [24, "$(play-circle) Start tour", "tours/test_tours.py::test_unknown_method_tour"],
-    [31, "$(play-circle) Start tour", "tours/test_tours.py::test_running_totals_tour"],
-    [38, "$(play-circle) Start tour", "tours/test_tours.py::test_mean_inside_normalize_tour"]], "Start tour above each test taking the tour fixture");
+    [10, "$(play-circle) Start tour", "tours/test_tours.py::test_zscore_tour"],
+    [25, "$(play-circle) Start tour", "tours/test_tours.py::test_unknown_method_tour"],
+    [32, "$(play-circle) Start tour", "tours/test_tours.py::test_running_totals_tour"],
+    [39, "$(play-circle) Start tour", "tours/test_tours.py::test_mean_inside_normalize_tour"],
+    [61, "$(play-circle) Start tour", "tours/test_tours.py::test_zscore_in_pictures_tour"],
+    [77, "$(play-circle) Start tour", "tours/test_tours.py::test_binning_recorded_tour"]], "Start tour above each test taking the tour fixture (not above draw_spread, a helper)");
   var stats = (await rec.lensProvider.provideCodeLenses(stub.doc(STATS))).filter(function (l) { return l.command.command === "testlens.startTour"; });
   eq(stats.length, 0, "not above other functions");
 
@@ -202,7 +204,7 @@ async function tourChecks(stub) {
   check(!!v, "a Tour panel opens");
   eq([v.shown.viewColumn, v.shown.preserveFocus, v.options.enableScripts, v.options.retainContextWhenHidden],
     [vscode.ViewColumn.Beside, true, true, true], "beside the code, leaving the focus there (the Run and Debug view and the Debug Console stay open)");
-  check(/No tour is running|class="status"|render\(/.test(v.webview.html), "with the tour page");
+  check(/No tour is running/.test(v.webview.html), "with the tour page");
   function last() { return v.posted[v.posted.length - 1]; }
   eq(last().status, "starting", "starting");
 
@@ -243,8 +245,12 @@ async function tourChecks(stub) {
   stub.dap({ type: "event", event: "terminated" });
   m = last();
   eq([m.status, m.done, m.missed, v.title], ["finished", true, [3], "Tour (ended)"], "the test ended with step 3 never reached: the tour is out of date");
-  var view = require("../src/core/tour").page();
-  check(/never happened"\}: the tour is out of date/.test(view) && /all \$\{total\} steps happened/.test(view), "the view says either");
+  var view = fs.readFileSync(path.join(ROOT, "media", "tour-panel.js"), "utf8");
+  check(/never happened"\}: the tour is out of date/.test(view) && /all \$\{total\} steps happened/.test(view), "the panel says either");
+  ["mermaid.min.js", "vega.min.js", "vega-lite.min.js", "vega-embed.min.js", "tour-panel.js", "tour-panel.css"].forEach(function (f) {
+    check(v.webview.html.indexOf("webview:" + path.join(ROOT, "media", f.indexOf(".min.") > 0 ? "vendor/" + f : f)) >= 0, "the page loads " + f + " from the extension");
+  });
+  eq(v.options.localResourceRoots.map(function (u) { return u.fsPath; }), [path.join(ROOT, "media")], "and may load nothing else");
 
   /* a second tour replaces the first; Stop the tour stops its session */
   var panels = rec.panels.length;

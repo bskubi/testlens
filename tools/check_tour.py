@@ -122,7 +122,7 @@ def tour(python, test, breakpoints=(), actions=()):
 def check(python):
     S = "normalize stats.py:"
     stops, st = tour(python, T + "test_zscore_tour")
-    assert stops == [(S + "5", 1), (S + "15", 2), (S + "16", 3), ("test_zscore_tour test_tours.py:20", 4)], stops
+    assert stops == [(S + "5", 1), (S + "15", 2), (S + "16", 3), ("test_zscore_tour test_tours.py:21", 4)], stops
     assert [r["say"] for r in st["reached"]][1:3] == ["The mean is 2.0.",
         "The spread (standard deviation) is 0.816. The next line divides each distance by it."], st["reached"]
     assert st["reached"][2]["values"] == [["sd", "float", "0.816496580927726"]], st["reached"][2]
@@ -137,11 +137,11 @@ def check(python):
     # stepping by hand onto a step's line: one stop, the step's; and on from it
     stops, _ = tour(python, T + "test_zscore_tour", ["calc/stats.py:13"], ["continue", "next", "next", "next"])
     assert stops == [(S + "5", 1), (S + "13", None), (S + "14", None), (S + "15", 2), (S + "16", 3),
-                     ("test_zscore_tour test_tours.py:20", 4)], stops
+                     ("test_zscore_tour test_tours.py:21", 4)], stops
 
     # an exception: it stops where it is caught (the with pytest.raises line), and says where it was raised
     stops, st = tour(python, T + "test_unknown_method_tour")
-    assert stops == [("test_unknown_method_tour test_tours.py:26", 1)], stops
+    assert stops == [("test_unknown_method_tour test_tours.py:27", 1)], stops
     assert st["reached"][0]["where"]["line"] == 17 and st["reached"][0]["where"]["raised"], st["reached"][0]
     assert st["reached"][0]["say"] == "No branch takes method 'rank', so it raises ValueError('unknown method rank').", st
 
@@ -150,6 +150,29 @@ def check(python):
     assert stops == [("mean stats.py:26", 1), (S + "15", 2), (S + "16", 3)], stops
     assert [r["say"] for r in st["reached"]] == ["normalize asks mean for the mean of [1.0, 2.0, 3.0].",
                                                  "Back in normalize, m is 2.0.", "And the spread is 0.816."], st
+
+    # visuals: a diagram's node per step, a chart of the values, a matplotlib figure
+    stops, st = tour(python, T + "test_zscore_in_pictures_tour")
+    assert [s[1] for s in stops] == [1, 2, 3], stops
+    assert "flowchart LR" in st["diagrams"]["zscore"], st["diagrams"]
+    r1, r2, r3 = st["reached"]
+    assert [r1["at"], r2["at"], r3["at"]] == ["zscore:mean", "zscore:spread", "zscore:scaled"]
+    bars, rule = r1["chart"]["layer"]
+    assert [d["y"] for d in bars["data"]["values"]] == [1.0, 2.0, 3.0, 6.0] and rule["data"]["values"] == [{"y": 3.0, "frame": 0}], r1["chart"]
+    assert r2["plot"].startswith("<svg") and "chart" not in r2, r2.keys()
+    pts = r3["chart"]["layer"][0]["data"]["values"]
+    assert [p["x"] for p in pts] == [1.0, 2.0, 3.0, 6.0] and abs(pts[3]["y"] - 1.6035674514745464) < 1e-9, pts
+    assert not st["problems"], st["problems"]
+
+    # a recording: the chart at every change of the variable, played by a frame slider; it stops after the call
+    stops, st = tour(python, T + "test_binning_recorded_tour")
+    assert stops == [("test_binning_recorded_tour test_tours.py:82", 1)], stops
+    r = st["reached"][0]
+    assert r["frames"] == 7, r["frames"]                       # out: {} then one change per record
+    spec = r["chart"]
+    assert spec["params"][0]["bind"]["max"] == 6 and spec["layer"][0]["transform"][0] == {"filter": "datum.frame == frame"}
+    last = [d for d in spec["layer"][0]["data"]["values"] if d["frame"] == 6]
+    assert sorted((d["x"], d["y"]) for d in last) == [(0, 2), (1, 2), (2, 2)], last
 
     # the nth time a variable is set, in a generator
     stops, st = tour(python, T + "test_running_totals_tour")
@@ -160,7 +183,7 @@ def check(python):
 def check_plain(python):
     """Without a debugger: the tours pass; one out of date fails, saying which step never happened."""
     r = subprocess.run([python, RUN, "tours", "-q", "-p", "no:cacheprovider"], cwd=SAMPLE, capture_output=True, text=True)
-    assert "4 passed" in r.stdout, r.stdout[-2000:]
+    assert "6 passed" in r.stdout, r.stdout[-2000:]
     with tempfile.TemporaryDirectory(dir=SAMPLE) as tmp:
         with open(os.path.join(tmp, "test_stale.py"), "w") as f:
             f.write("from calc.stats import normalize\n\n\n"
@@ -172,6 +195,18 @@ def check_plain(python):
         r = subprocess.run([python, RUN, tmp, "-q", "-p", "no:cacheprovider"], cwd=SAMPLE, capture_output=True, text=True)
         assert "the tour is out of date: step 1 never happened (when calc.stats.normalize sets sd)" in r.stdout, r.stdout[-3000:]
         assert "step 1: calc.stats.normalize never sets spread" in r.stdout, r.stdout[-3000:]
+    # charts and diagrams are checked when they are declared
+    with tempfile.TemporaryDirectory(dir=SAMPLE) as tmp:
+        with open(os.path.join(tmp, "test_bad_visuals.py"), "w") as f:
+            f.write("from testlens_tour import chart\n\n\n"
+                    "def test_chart_of_nothing(tour):\n"
+                    "    tour.when('calc.stats.normalize', sets='m', chart=chart.bars(y='spread'))\n\n\n"
+                    "def test_no_such_node(tour):\n"
+                    "    tour.diagram('d', 'flowchart LR\\n  a[one] --> b[two]')\n"
+                    "    tour.when('calc.stats.normalize', sets='m', at='d:c')\n")
+        r = subprocess.run([python, RUN, tmp, "-q", "-p", "no:cacheprovider"], cwd=SAMPLE, capture_output=True, text=True)
+        assert "the chart uses spread, which calc.stats.normalize does not have" in r.stdout, r.stdout[-3000:]
+        assert "diagram d has no node c (it has a, b)" in r.stdout, r.stdout[-3000:]
 
 
 if __name__ == "__main__":

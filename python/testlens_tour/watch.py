@@ -13,7 +13,8 @@ debugger's next event in that frame:
     that same line, after us); if it does not, ask as the line that sets it starts (the debugger starts listening,
     and its next event in the frame is the next line). Either way it stops on the line after, with the value set.
   - a call starting: ask at its start; it stops on the first line.
-  - a call returning: ask for its caller's frame; it stops on the caller's next line.
+  - a call returning: ask for its caller's frame; it stops on the caller's next line. If the call was the caller's
+    last line there is none: the caller returns first, and the problem is reported (nothing to stop at).
   - an exception: ask where it is caught (EXCEPTION_HANDLED); it stops on the handler's first line.
 
 The debugger holds one stop at a time, so a second ask before the first stop has happened would replace it. That
@@ -81,8 +82,8 @@ class Watch:
     """Watches a tour's steps in order. `reached(step, frame, extra)` is called when one happens (before any stop);
     with `stop=True`, the debugger is then asked to stop there."""
 
-    def __init__(self, reached, stop: bool):
-        self.reached, self.stop = reached, stop
+    def __init__(self, reached, stop: bool, snap=None):
+        self.reached, self.stop, self.snap = reached, stop, snap
         self.tool = free_tool()
         if self.tool is None:
             raise RuntimeError("every sys.monitoring tool id is in use")
@@ -118,7 +119,8 @@ class Watch:
         E, want = mon.events, {}
         s = self.step
         if s is not None:
-            want[s.code] = {"sets": E.LINE | E.PY_RETURN, "starts": E.PY_START, "returns": E.PY_RETURN, "raises": 0}[s.kind]
+            want[s.code] = {"sets": E.LINE | E.PY_RETURN, "starts": E.PY_START, "returns": E.PY_RETURN, "raises": 0,
+                            "record": E.LINE | E.PY_RETURN}[s.kind]
         if self.ahead is not None:                   # follow the stop's frame, to know when the stop is past
             code = self.ahead[0].f_code
             want[code] = want.get(code, 0) | E.LINE | E.PY_RETURN
@@ -190,6 +192,10 @@ class Watch:
         if a[2] is None:                             # the stop is still to come: at this frame's next event
             if frame is a[0]:
                 a[1], a[2] = 0, self.tick            # this event is the stop
+                if returning:                        # ...but the frame is leaving: no line of it is left to stop at
+                    self.problems.append(f"a stop was asked for in {frame.f_code.co_name} as it returned, so the tour did "
+                                         f"not stop there (a step's call on the last line of its caller has no next line "
+                                         f"to stop at: put a line after it)")
             return
         if self.tick == a[2]:
             return
@@ -218,6 +224,10 @@ class Watch:
     def _line(self, code, line):
         frame = sys._getframe(1)
         self._passing(frame)
+        if self._mine(code) and self.step.kind == "record":
+            if self.snap is not None:
+                self.snap(self.step, frame)
+            return
         if not self._mine(code) or self.step.kind != "sets":
             return
         if id(frame) in self.pending:                # the line that set it has run: this line is the moment
@@ -260,11 +270,13 @@ class Watch:
             ask = self.pending.pop(id(frame))
             self._fire(frame, frame.f_back, {"returned": value}, ask)
             return
-        if self.step.kind != "returns":
+        if self.step.kind == "record" and self.snap is not None:
+            self.snap(self.step, frame)                                # its value as the call ends
+        if self.step.kind not in ("returns", "record"):
             return
         self.count += 1
         if self.count == self.step.nth:
-            self._fire(frame, frame.f_back, {"returned": value})
+            self._fire(frame, frame.f_back, {"returned": value, "frame_id": id(frame)})
 
     # ---- an exception: stop where it is caught; the view says where it was raised ----
 
