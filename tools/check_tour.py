@@ -195,6 +195,16 @@ def check_plain(python):
         r = subprocess.run([python, RUN, tmp, "-q", "-p", "no:cacheprovider"], cwd=SAMPLE, capture_output=True, text=True)
         assert "the tour is out of date: step 1 never happened (when calc.stats.normalize sets sd)" in r.stdout, r.stdout[-3000:]
         assert "step 1: calc.stats.normalize never sets spread" in r.stdout, r.stdout[-3000:]
+    # pytest stopping before the tour's test runs: its message goes into the tour's state, and the process ends
+    # without raising SystemExit (a debugger would stop there, hiding the message)
+    with tempfile.TemporaryDirectory() as tmp:
+        state = os.path.join(tmp, "state.json")
+        r = subprocess.run([python, RUN, T + "test_no_such_tour", "-p", "no:cacheprovider"], cwd=SAMPLE, capture_output=True,
+                           text=True, env=dict(os.environ, TESTLENS_TOUR_STATE=state))
+        assert r.returncode == 4 and "SystemExit" not in r.stderr, (r.returncode, r.stderr[-1000:])
+        with open(state) as f:
+            problems = json.load(f)["problems"]
+        assert len(problems) == 1 and "exit 4: a usage error" in problems[0] and "not found" in problems[0], problems
     # charts and diagrams are checked when they are declared
     with tempfile.TemporaryDirectory(dir=SAMPLE) as tmp:
         with open(os.path.join(tmp, "test_bad_visuals.py"), "w") as f:
