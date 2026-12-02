@@ -108,6 +108,8 @@ def tour(python, test, breakpoints=(), actions=()):
             c.sock.close()
             log.seek(0)
             out = log.read()
+            if os.environ.get("TESTLENS_TOUR_DEBUG"):
+                print(out)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -143,6 +145,12 @@ def check(python):
     assert st["reached"][0]["where"]["line"] == 17 and st["reached"][0]["where"]["raised"], st["reached"][0]
     assert st["reached"][0]["say"] == "No branch takes method 'rank', so it raises ValueError('unknown method rank').", st
 
+    # a step inside a function called from the line that sets the next step's variable: each stops in turn
+    stops, st = tour(python, T + "test_mean_inside_normalize_tour")
+    assert stops == [("mean stats.py:26", 1), (S + "15", 2), (S + "16", 3)], stops
+    assert [r["say"] for r in st["reached"]] == ["normalize asks mean for the mean of [1.0, 2.0, 3.0].",
+                                                 "Back in normalize, m is 2.0.", "And the spread is 0.816."], st
+
     # the nth time a variable is set, in a generator
     stops, st = tour(python, T + "test_running_totals_tour")
     assert stops == [("running_totals stats.py:45", 1)], stops
@@ -152,7 +160,7 @@ def check(python):
 def check_plain(python):
     """Without a debugger: the tours pass; one out of date fails, saying which step never happened."""
     r = subprocess.run([python, RUN, "tours", "-q", "-p", "no:cacheprovider"], cwd=SAMPLE, capture_output=True, text=True)
-    assert "3 passed" in r.stdout, r.stdout[-2000:]
+    assert "4 passed" in r.stdout, r.stdout[-2000:]
     with tempfile.TemporaryDirectory(dir=SAMPLE) as tmp:
         with open(os.path.join(tmp, "test_stale.py"), "w") as f:
             f.write("from calc.stats import normalize\n\n\n"

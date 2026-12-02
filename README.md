@@ -153,7 +153,10 @@ How the stops work: the tour watches the next step's event with its own `sys.mon
 only. When the step happens, it writes its state (for the view), then asks debugpy to stop in that frame. Python
 calls the monitoring tools from the highest id down, so the watcher runs before the debugger. A stop is asked for
 when the debugger's next event in that frame is the right line: at the next line if the debugger already listens to
-that function's lines, or as the line that sets the value starts if not. The stop goes through a private function of
+that function's lines, or as the line that sets the value starts if not. The debugger holds one stop at a time, so a
+step whose moment comes while the stop before it is still ahead (a step inside a function called from the line that
+sets the next step's variable) asks once that stop is past. `TESTLENS_TOUR_DEBUG=/path/to/log` in the launch
+environment logs each ask, for when a tour stops in the wrong place. The stop goes through a private function of
 debugpy (`_settrace` with `stop_at_frame`, what `debugpy.breakpoint()` uses), so a debugpy that changes it makes
 the view say that the tour cannot stop, rather than failing the test.
 

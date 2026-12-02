@@ -32,3 +32,13 @@ def test_running_totals_tour(tour):
     tour.when("calc.stats.running_totals", sets="total", nth=3, show=["total", "v"],
               say="After adding {v}, the running total is {total}.")
     assert list(running_totals([1, 2, 3])) == [1, 3, 6]
+
+
+@pytest.mark.example
+def test_mean_inside_normalize_tour(tour):
+    # a step inside a function (mean) called from the line that sets the next step's variable (m = mean(values)):
+    # the next step's line started before its step was watched, and its stop waits for the first one's
+    tour.when("calc.stats.mean", starts=True, show=["values"], say="normalize asks mean for the mean of {values}.")
+    tour.when("calc.stats.normalize", sets="m", show=["m"], say="Back in normalize, m is {m}.")
+    tour.when("calc.stats.normalize", sets="sd", say="And the spread is {sd:.3f}.")
+    normalize([1.0, 2.0, 3.0], method="zscore")

@@ -186,7 +186,8 @@ async function tourChecks(stub) {
   eq(lenses.map(function (l) { return [l.range.start.line + 1, l.command.title, l.command.arguments[0].test]; }), [
     [9, "$(play-circle) Start tour", "tours/test_tours.py::test_zscore_tour"],
     [24, "$(play-circle) Start tour", "tours/test_tours.py::test_unknown_method_tour"],
-    [31, "$(play-circle) Start tour", "tours/test_tours.py::test_running_totals_tour"]], "Start tour above each test taking the tour fixture");
+    [31, "$(play-circle) Start tour", "tours/test_tours.py::test_running_totals_tour"],
+    [38, "$(play-circle) Start tour", "tours/test_tours.py::test_mean_inside_normalize_tour"]], "Start tour above each test taking the tour fixture");
   var stats = (await rec.lensProvider.provideCodeLenses(stub.doc(STATS))).filter(function (l) { return l.command.command === "testlens.startTour"; });
   eq(stats.length, 0, "not above other functions");
 
