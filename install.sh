@@ -1,10 +1,12 @@
 #!/bin/sh
 # Make TestLens visible to VS Code. Nothing is built: VS Code reads this folder as it is, so a link is the whole
-# install. It goes in the extensions folder of the user running this script, and in ~/vscode-ext if that exists (the
-# folder run-vscode.sh points VS Code at). Then restart VS Code, or run "Developer: Reload Window".
+# install. It goes in the extensions folder of the user running this script, in ~/vscode-ext if that exists (the
+# folder run-vscode.sh points VS Code at), and in ~/.vscode-server/extensions: the VS Code server's, which a Remote
+# Tunnel (vscode.dev in a browser, a phone's included), SSH or a dev container uses, made here if missing so that
+# the server finds it when it first starts. Then restart VS Code, or run "Developer: Reload Window".
 set -e
 SRC="$(cd "$(dirname "$0")" && pwd)"
-for DIR in "$HOME/.vscode/extensions" "$HOME/vscode-ext"; do
+for DIR in "$HOME/.vscode/extensions" "$HOME/vscode-ext" "$HOME/.vscode-server/extensions"; do
   [ "$DIR" = "$HOME/vscode-ext" ] && [ ! -d "$DIR" ] && continue
   mkdir -p "$DIR"
   rm -rf "$DIR/testlens"

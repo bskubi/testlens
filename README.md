@@ -370,6 +370,12 @@ step.
 `./install.sh` links this folder into the extensions folder(s) of the user running it; restart VS Code (or *Developer:
 Reload Window*). Nothing is built: VS Code reads `src/` as it is.
 
+**VS Code in a browser** (a phone's included), through a Remote Tunnel to this machine: the browser only draws the
+editor, and extensions run on the machine, in the VS Code server of the user who started the tunnel (`code tunnel`).
+That user runs `./install.sh`, which links TestLens into `~/.vscode-server/extensions` too. Python, pytest,
+coverage and the project's environment are the machine's, as on the desktop; the Python and Python Debugger
+extensions must be installed in the tunnel too (*Install in Tunnel* in the Extensions view).
+
 ## Checking
 
 ```
