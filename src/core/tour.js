@@ -34,10 +34,30 @@ TourView.prototype.show = function () {
     if (m.cmd === "next") self.next();
     else if (m.cmd === "stop") self.stop();
     else if (m.cmd === "open" && m.file) self.handlers.open(m.file, m.line || 1);
+    else if (m.cmd === "save" && m.name) self.save(m);
+    else if (m.cmd === "copyText") {
+      vscode.env.clipboard.writeText(m.text || "");
+      vscode.window.setStatusBarMessage("TestLens: copied " + (m.what || "the visual") + " as SVG text.", 5000);
+    }
     else if (m.cmd === "ready" && self.last) p.webview.postMessage(self.last);
   });
   p.onDidDispose(function () { if (self.panel === p) self.panel = null; });
   return p;
+};
+
+/* Save a visual the panel sends (an SVG's text, or a PNG in base64), where the user chooses: by default in the
+   workspace folder, named after the test, the step and the kind of visual. */
+TourView.prototype.save = async function (m) {
+  var ext = path.extname(m.name).slice(1);
+  var where = (this.run && this.run.folder) || os.homedir();
+  var uri = await vscode.window.showSaveDialog({
+    defaultUri: vscode.Uri.file(path.join(where, m.name)), saveLabel: "Save",
+    filters: ext === "png" ? { "PNG image": ["png"] } : { "SVG image": ["svg"] }
+  });
+  if (!uri) return null;
+  fs.writeFileSync(uri.fsPath, m.encoding === "base64" ? Buffer.from(m.data, "base64") : m.data);
+  vscode.window.setStatusBarMessage("TestLens: saved " + path.basename(uri.fsPath) + ".", 5000);
+  return uri.fsPath;
 };
 
 TourView.prototype.post = function (data) {
@@ -54,7 +74,7 @@ TourView.prototype.start = async function (ctx) {
   if (this.run && this.run.session) await this.stop();
   var state = path.join(os.tmpdir(), "testlens-tour-" + process.pid + "-" + Date.now() + ".json");
   var config = await ctx.adapter.tourConfig({ folder: ctx.folder, index: ctx.index, test: ctx.test, state: state });
-  this.run = { name: config.name, test: ctx.test, state: state, session: null, threadId: null, seen: 0, status: "starting",
+  this.run = { name: config.name, test: ctx.test, state: state, folder: ctx.folder.uri.fsPath, session: null, threadId: null, seen: 0, status: "starting",
     at: null, pausedAt: null };
   this.show();
   this.refresh();

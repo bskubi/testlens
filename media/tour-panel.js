@@ -70,21 +70,81 @@
     if (!cur || !cur.reached) return;
     const r = cur.reached;
     const at = r.at || cur.at;
+    const stem = d.test.split("::").pop().replace(/[^\w.-]+/g, "_") + "-step" + cur.n;
     if (at) {
       const [name, node] = at.split(":");
       const src = (d.diagrams || {})[name];
-      if (src) await drawDiagram(src, node);
+      if (src) await drawDiagram(src, node, stem + "-" + name);
     }
-    if (r.chart) await drawChart(r.chart, r.frames || 1);
+    if (r.chart) await drawChart(r.chart, r.frames || 1, stem + "-chart");
     if (r.plot) {
       const box = document.createElement("div");
       box.className = "plot";
       box.innerHTML = r.plot;                    /* SVG drawn by the test's own matplotlib code */
       visual.appendChild(box);
+      tools(box, stem + "-figure", { svg: async () => r.plot });
     }
   }
 
-  async function drawDiagram(src, node) {
+  /* ---- copying and saving a visual: always drawn light, on white, to read well wherever it goes ---- */
+
+  function tools(box, name, exporter) {
+    const bar = document.createElement("div");
+    bar.className = "tools";
+    bar.innerHTML = '<button class="secondary" data-act="copy" title="Copy it to the clipboard as an image">Copy</button>' +
+      '<button class="secondary" data-act="svg" title="Save it as an SVG file">Save SVG…</button>' +
+      '<button class="secondary" data-act="png" title="Save it as a PNG image (twice the size on screen)">Save PNG…</button>' +
+      '<span class="muted said"></span>';
+    box.parentNode.insertBefore(bar, box);
+    const said = bar.querySelector(".said");
+    const png = async () => exporter.png ? exporter.png() : svgToPng(await exporter.svg());
+    bar.onclick = async e => {
+      const act = e.target.dataset && e.target.dataset.act;
+      if (!act) return;
+      said.textContent = "";
+      try {
+        if (act === "svg") vscode.postMessage({ cmd: "save", name: name + ".svg", data: await exporter.svg(), encoding: "utf8" });
+        else if (act === "png") vscode.postMessage({ cmd: "save", name: name + ".png", data: (await png()).split(",")[1], encoding: "base64" });
+        else {
+          try {
+            const blob = await (await fetch(await png())).blob();
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            said.textContent = "Copied as an image.";
+          } catch (err) {                        /* no image clipboard here: the SVG's text instead */
+            vscode.postMessage({ cmd: "copyText", text: await exporter.svg(), what: "the SVG of " + name });
+            said.textContent = "Copied as SVG text (this panel cannot copy images).";
+          }
+        }
+      } catch (err) {
+        said.textContent = "That did not work: " + (err.message || err);
+      }
+    };
+  }
+
+  /* An SVG drawn on a white canvas, twice its size: a PNG data URL. */
+  function svgToPng(svg) {
+    return new Promise((resolve, reject) => {
+      if (!/xmlns=/.test(svg)) svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+      const doc = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+      const vb = (doc.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+      let w = parseFloat(doc.getAttribute("width")), h = parseFloat(doc.getAttribute("height"));
+      if (!(w > 0 && h > 0) || /%/.test(doc.getAttribute("width") || "")) { w = vb[2] || 800; h = vb[3] || 400; }
+      doc.setAttribute("width", w); doc.setAttribute("height", h);
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = Math.ceil(w * 2); c.height = Math.ceil(h * 2);
+        const g = c.getContext("2d");
+        g.fillStyle = "#ffffff"; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        try { resolve(c.toDataURL("image/png")); } catch (e) { reject(e); }
+      };
+      img.onerror = () => reject(new Error("the SVG could not be drawn as an image"));
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(doc));
+    });
+  }
+
+  async function drawDiagram(src, node, name) {
     const box = document.createElement("div");
     box.className = "diagram";
     visual.appendChild(box);
@@ -100,6 +160,10 @@
     try {
       const out = await mermaid.render("tour-diagram-" + (++renders), text);
       box.innerHTML = out.svg;                   /* at its own size (readable), scrolled to the step's node */
+      tools(box, name, {                         /* drawn again for export: light, and with SVG text labels, which */
+        svg: async () => (await mermaid.render("tour-export-" + (++renders),   /* draw on a canvas (HTML ones do not) */
+          "%%{init: {'theme': 'default', 'flowchart': {'htmlLabels': false}}}%%\n" + text)).svg
+      });
       const lit = box.querySelector(".tourAt");
       if (lit) {
         const b = box.getBoundingClientRect(), n = lit.getBoundingClientRect();
@@ -110,13 +174,26 @@
     }
   }
 
-  async function drawChart(spec, frames) {
+  async function drawChart(spec, frames, name) {
     const box = document.createElement("div");
     box.className = "chart";
     visual.appendChild(box);
     if (typeof vegaEmbed === "undefined") { box.textContent = "(Vega-Lite did not load)"; return; }
     try {
       const res = await vegaEmbed(box, spec, { actions: false, renderer: "svg", theme: dark() ? "dark" : undefined });
+      const light = async () => {                /* the same chart drawn light, at the frame shown, off screen */
+        const off = document.createElement("div");
+        off.style.cssText = "position:absolute;left:-10000px;top:0;width:" + Math.max(box.clientWidth, 400) + "px";
+        document.body.appendChild(off);
+        const r = await vegaEmbed(off, spec, { actions: false, renderer: "svg" });
+        if (frames > 1) r.view.signal("frame", res.view.signal("frame"));
+        await r.view.background("#ffffff").runAsync();
+        return { r, off };
+      };
+      tools(box, name, {
+        svg: async () => { const { r, off } = await light(); const t = await r.view.toSVG(); r.finalize(); off.remove(); return t; },
+        png: async () => { const { r, off } = await light(); const u = await r.view.toImageURL("png", 2); r.finalize(); off.remove(); return u; }
+      });
       if (frames > 1) {
         const view = res.view;
         const controls = document.createElement("div");

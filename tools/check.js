@@ -252,6 +252,22 @@ async function tourChecks(stub) {
   });
   eq(v.options.localResourceRoots.map(function (u) { return u.fsPath; }), [path.join(ROOT, "media")], "and may load nothing else");
 
+  /* a visual saved from the panel: where the user chooses (by default the workspace folder), as text or bytes */
+  var saveDir = fs.mkdtempSync(path.join(os.tmpdir(), "testlens-save-"));
+  rec.saveAnswer = path.join(saveDir, "flow.svg");
+  v.post({ cmd: "save", name: "test_zscore_tour-step2-flow.svg", data: "<svg xmlns='http://www.w3.org/2000/svg'/>", encoding: "utf8" });
+  await new Promise(function (r) { setTimeout(r, 20); });
+  var dlg = rec.saveDialogs[rec.saveDialogs.length - 1];
+  eq([dlg.defaultUri.fsPath, Object.keys(dlg.filters)], [path.join(SAMPLE, "test_zscore_tour-step2-flow.svg"), ["SVG image"]], "Save offers the workspace folder, named after the test, step and diagram");
+  eq(fs.readFileSync(rec.saveAnswer, "utf8"), "<svg xmlns='http://www.w3.org/2000/svg'/>", "and writes the SVG there");
+  rec.saveAnswer = path.join(saveDir, "chart.png");
+  v.post({ cmd: "save", name: "x-step3-chart.png", data: Buffer.from([137, 80, 78, 71]).toString("base64"), encoding: "base64" });
+  await new Promise(function (r) { setTimeout(r, 20); });
+  eq(Array.from(fs.readFileSync(rec.saveAnswer)), [137, 80, 78, 71], "a PNG is written as bytes");
+  v.post({ cmd: "copyText", text: "<svg/>", what: "the SVG of x" });
+  eq(rec.clipboard, "<svg/>", "Copy, where the panel cannot copy an image, puts the SVG's text on the clipboard");
+  fs.rmdirSync(saveDir, { recursive: true });
+
   /* a second tour replaces the first; Stop the tour stops its session */
   var panels = rec.panels.length;
   config = await vscode.commands.executeCommand("testlens.startTour", { test: "tours/test_tours.py::test_unknown_method_tour" });

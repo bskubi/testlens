@@ -165,6 +165,10 @@ tour.when(windows.adaptive_windows, returns=True, plot=draw_tiles, say=...) # a 
   left out and the tour goes on.
 
 The panel draws them with Mermaid and Vega-Lite bundled in the extension (`media/vendor`), so it needs no network.
+Each has **Copy** (a PNG image on the clipboard; where the panel is not allowed to copy images, the SVG's text
+instead), **Save SVG…** and **Save PNG…** (twice its size on screen), named after the test, the step and the visual.
+They are drawn light, on white, whatever the editor's theme, to read well in a document or a slide; a recording is
+saved at the frame shown.
 
 A step that returns (`returns=True`, or a recording) stops on the caller's next line, so put the call before
 another line of the test (an assert): a call on the test's last line has no line after it to stop on, and the

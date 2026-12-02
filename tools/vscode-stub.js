@@ -6,7 +6,7 @@ var fs = require("fs"), path = require("path");
 
 function make(opts) {
   var rec = { commands: {}, context: {}, messages: [], picks: [], panels: [], terminals: [], debug: [], lenses: [], hovers: [], progress: [],
-    sessions: [], trackerFactories: [], stoppedSessions: [], viewProviders: {}, focused: [],
+    sessions: [], trackerFactories: [], stoppedSessions: [], viewProviders: {}, focused: [], saveDialogs: [], saveAnswer: null,
     opened: [], external: [], statusMessages: [] };
   var defs = opts.definitions || {};                     /* word -> {file, line (1-based)}: what "go to definition" finds */
   var answers = opts.answers || {};
@@ -123,7 +123,8 @@ function make(opts) {
     MarkdownString: MarkdownString, ThemeColor: ThemeColor, ThemeIcon: ThemeIcon, EventEmitter: EventEmitter,
     InlayHint: InlayHint, InlayHintKind: { Type: 1, Parameter: 2 }, TextEdit: TextEdit, WorkspaceEdit: WorkspaceEdit,
     SymbolKind: { Module: 1, Namespace: 2, Class: 4, Method: 5, Constructor: 8, Enum: 9, Interface: 10, Function: 11, Struct: 22 },
-    env: { openExternal: function (u) { rec.external.push(u.toString()); return Promise.resolve(true); } },
+    env: { openExternal: function (u) { rec.external.push(u.toString()); return Promise.resolve(true); },
+      clipboard: { writeText: function (t) { rec.clipboard = t; return Promise.resolve(); } } },
     ViewColumn: { One: 1, Two: 2, Beside: -2 }, ProgressLocation: { Notification: 15, Window: 10 },
     StatusBarAlignment: { Left: 1, Right: 2 }, QuickPickItemKind: { Separator: -1, Default: 0 },
     DecorationRangeBehavior: { ClosedClosed: 1 }, OverviewRulerLane: { Center: 2 }, TextEditorRevealType: { InCenterIfOutsideViewport: 2 },
@@ -205,7 +206,8 @@ function make(opts) {
         return t;
       },
       onDidChangeActiveTextEditor: listener(changeEditor),
-      setStatusBarMessage: function (m) { rec.statusMessages.push(m); return disposable(); }
+      setStatusBarMessage: function (m) { rec.statusMessages.push(m); return disposable(); },
+      showSaveDialog: function (o) { rec.saveDialogs.push(o); return Promise.resolve(rec.saveAnswer ? new Uri(rec.saveAnswer) : undefined); }
     },
     commands: {
       registerCommand: function (name, fn) { rec.commands[name] = fn; return disposable(); },

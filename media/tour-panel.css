@@ -26,3 +26,6 @@ a { color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: 
 .plot { background: #fff; border-radius: 4px; padding: 4px; }
 .frames { display: flex; align-items: center; gap: 6px; }
 .vega-bindings { margin-top: 4px; font-size: .9em; }
+.tools { display: flex; align-items: center; gap: 4px; margin: 10px 0 2px; }
+.tools button { padding: 2px 8px; font-size: .9em; margin-right: 0; }
+.tools .said { margin-left: 6px; font-size: .9em; }
