@@ -6,7 +6,7 @@ raised. One click from any of them to debugging that test, stopped at that code.
 code uses, for the versions installed: the exact page of the name under the cursor, and in a trace, everything the
 code called with each one's docs. And type hints proposed from the types the tests actually pass and get back.
 And examples, tests written to show a reader how the code works: listed first, with the outcomes of a function
-that no example shows yet.
+that no example shows yet. And tours: an example whose steps the debugger stops at, each explained beside the code.
 
 ## Using it
 
@@ -91,6 +91,71 @@ that no example shows yet.
    Moving through the list marks each outcome's line in the editor. Enter traces the examples that reach the
    outcome, or its other tests if it has no example. The list needs the file as it was indexed. After you edit
    the file, reindex it first.
+
+## Tours
+
+A tour is an example test that says, step by step, what the code it runs is doing. You read it beside the code
+while the debugger stops at each step:
+
+```python
+@pytest.mark.example
+def test_zscore_tour(tour):
+    tour.intro("normalize puts values on a common scale. With method='zscore', each value becomes its distance "
+               "from the mean, in units of the spread.")
+    tour.when("calc.stats.normalize", sets="m", show=["m"], say="The mean is {m}.")
+    tour.when("calc.stats.normalize", sets="sd", show=["sd"],
+              say="The spread is {sd:.3f}. The next line divides each distance by it.")
+    tour.when("calc.stats.normalize", returns=True, show=["returned"], say="It returns {returned}.")
+    out = normalize([1.0, 2.0, 3.0], method="zscore")
+    assert out[1] == 0.0
+```
+
+Each step names a function (a dotted name, or the function itself) and one event in it:
+
+| event | the tour stops | the narration can use |
+|---|---|---|
+| `sets="x"` | on the line after the one that set `x` | the function's variables |
+| `starts=True` | on the function's first line | its arguments |
+| `returns=True` | in the caller, just after the call | `{returned}` |
+| `raises=SomeError` | where the exception is caught | `{raised}`; the view says where it was raised |
+
+`nth=3` waits for the third time. `say` is a `str.format` template over the values at that moment (`{sd:.3f}`,
+`{x.shape}`), and `show` lists values to show in a table. Steps happen in the order they are written.
+
+**Start tour** (a CodeLens above each test that takes the `tour` fixture, or the play button in the test picker)
+runs the test under the debugger and opens the **Tour** view (in the TestLens bar on the left; drag it to the
+secondary side bar to keep it beside the code). At each step the view shows its narration and values, and the
+Debug Console is a REPL at that moment, so you can look further. **Next** continues to the next step. Your own
+breakpoints still stop: the view then says where you are and which step is next. Stepping by hand works too, and a
+step you step onto is shown as that step. A tour cannot go back.
+
+**Tours do not go stale quietly.** Under plain pytest, a step that never happens fails the test ("the tour is out of
+date: step 3 never happened"). So does a step whose function does not exist or never sets the variable it names.
+That keeps the narration honest in a way comments are not.
+
+Setting up a project:
+
+```
+pip install -e /path/to/testlens/python     # the testlens_tour package: the tour fixture
+```
+
+and in the project's top-level `conftest.py`:
+
+```python
+pytest_plugins = ["testlens_tour"]
+```
+
+TestLens loads the plugin in its own runs anyway. Stopping at steps needs Python 3.12 or later (it uses
+`sys.monitoring` beside the debugger's own), and VS Code's Python Debugger (debugpy). On older Pythons a tour still
+runs as a test, with only the checks of its functions and variables.
+
+How the stops work: the tour watches the next step's event with its own `sys.monitoring` tool, in that function
+only. When the step happens, it writes its state (for the view), then asks debugpy to stop in that frame. Python
+calls the monitoring tools from the highest id down, so the watcher runs before the debugger. A stop is asked for
+when the debugger's next event in that frame is the right line: at the next line if the debugger already listens to
+that function's lines, or as the line that sets the value starts if not. The stop goes through a private function of
+debugpy (`_settrace` with `stop_at_frame`, what `debugpy.breakpoint()` uses), so a debugpy that changes it makes
+the view say that the tour cannot stop, rather than failing the test.
 
 ## Examples
 
@@ -266,4 +331,9 @@ python3 tools/check_python.py $PWD/sample/.venv/bin/python [other pythons ...]  
 ```
 
 `sample/` is a small untyped project with parametrized tests, two examples, a doctest, a class, a generator and a
-failing test.
+failing test, and three tours (`sample/tours`, outside its testpaths).
+
+```
+VIRTUAL_ENV=sample/.venv uv pip install debugpy
+python3 tools/check_tour.py $PWD/sample/.venv/bin/python    # tours under a real debugger (Python 3.12 or later)
+```

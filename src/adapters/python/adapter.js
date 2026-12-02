@@ -166,6 +166,22 @@ async function debugConfig(ctx) {
   };
 }
 
+/* A launch configuration running one test as a tour: the testlens_tour plugin stops the debugger at each of its
+   steps and writes its state to `state` (see python/testlens_tour). The tour's own code is left out of stepping. */
+async function tourConfig(ctx) {
+  var config = await debugConfig({ folder: ctx.folder, index: ctx.index, tests: [ctx.test] });
+  config.name = "TestLens tour: " + ctx.test;
+  config.env = Object.assign({}, config.env, { TESTLENS_TOUR_STATE: ctx.state, TESTLENS_TOUR_TEST: ctx.test });
+  config.rules = [{ module: "testlens_tour", include: false }];
+  return config;
+}
+
+/* The node id of a test function: its file relative to pytest's rootdir, its class if any, its name. */
+function testId(idx, file, name, container) {
+  var rel = path.relative(idx.rundir || idx.root, file).split(path.sep).join("/");
+  return rel + "::" + (container ? container + "::" : "") + name;
+}
+
 /* The first statement of the function whose header is at line `start` (1-based; decorators, a signature over
    several lines and a docstring skipped), or null if no def or class starts there. Every call runs it, so a
    breakpoint on it stops each call; the def line itself runs when the module is imported, not when it is called. */
@@ -336,6 +352,7 @@ function moduleOf(file, roots) {
 module.exports = {
   id: "python", label: "Python (pytest)", languages: ["python"],
   index: index, trace: trace, runInTerminal: runInTerminal, debugConfig: debugConfig, locate: locate, firstStatement: firstStatement,
+  tourConfig: tourConfig, testId: testId, tourParam: /\btour\b/,
   interpreter: interpreter,
   keywords: ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
     "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or",

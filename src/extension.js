@@ -25,8 +25,9 @@ var Inline = require("./core/inline").Inline;
 var View = require("./core/view").View;
 var Docs = require("./core/docs").Docs;
 var Hints = require("./core/hints").Hints;
+var TourView = require("./core/tour").TourView;
 
-var log, theStore, inline, view, callsView, lensEvents, statusItem, docs, hints;
+var log, theStore, inline, view, callsView, lensEvents, statusItem, docs, hints, tourView;
 var lastUses = {};       /* file -> the uses of its latest trace, for finding the docs of names the editor cannot resolve */
 var running = {};
 var outcomeCache = {};   /* file -> {sha1, result}: the outcomes of its functions, for the text they were found in */
@@ -54,6 +55,7 @@ function activate(context) {
     return v;
   }
   view = makeView("trace");             /* the calls of the code, test by test */
+  tourView = new TourView({ open: openAt });
   callsView = makeView("calls");        /* what the code calls, with the docs of each */
   lensEvents = new vscode.EventEmitter();
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
@@ -88,6 +90,11 @@ function activate(context) {
       provideInlayHints: function (d, r) { return hints.provideInlayHints(d, r); }, onDidChangeInlayHints: hints.onDidChange
     }),
     vscode.commands.registerCommand("testlens.showLog", function () { log.show(); }),
+    vscode.commands.registerCommand("testlens.startTour", function (arg) { return startTour(arg); }),
+    vscode.commands.registerCommand("testlens.tourNext", function () { return tourView.next(); }),
+    vscode.commands.registerCommand("testlens.tourStop", function () { return tourView.stop(); }),
+    vscode.window.registerWebviewViewProvider("testlens.tour", tourView, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.debug.registerDebugAdapterTrackerFactory("*", { createDebugAdapterTracker: function (s) { return tourView.tracker(s); } }),
     vscode.languages.registerCodeLensProvider(selector, { provideCodeLenses: provideCodeLenses, onDidChangeCodeLenses: lensEvents.event }),
     vscode.languages.registerHoverProvider(selector, { provideHover: provideHover }),
     vscode.workspace.onDidChangeTextDocument(function (e) {
@@ -139,17 +146,18 @@ function isFunction(kind) {
   return FUNCTION_KINDS.indexOf(kind) >= 0;
 }
 
-/* The document's functions and methods, nested ones included: [{name, start, end}] (1-based lines). */
+/* The document's functions and methods, nested ones included: [{name, start, end, container}] (1-based lines;
+   container: the class a method is in). */
 async function functionsOf(doc) {
   var symbols = await vscode.commands.executeCommand("vscode.executeDocumentSymbolProvider", doc.uri);
   var out = [];
-  (function walk(list) {
+  (function walk(list, parent) {
     (list || []).forEach(function (s) {
       var range = s.range || (s.location && s.location.range);
-      if (range && isFunction(s.kind)) out.push({ name: s.name, start: range.start.line + 1, end: range.end.line + 1 });
-      if (s.children) walk(s.children);
+      if (range && isFunction(s.kind)) out.push({ name: s.name, start: range.start.line + 1, end: range.end.line + 1, container: parent });
+      if (s.children) walk(s.children, s.kind === vscode.SymbolKind.Class ? (parent ? parent + "::" : "") + s.name : parent);
     });
-  })(symbols);
+  })(symbols, "");
   return out;
 }
 
@@ -298,6 +306,11 @@ async function provideCodeLenses(doc) {
     var tests = store.testsFor(c.index, doc.uri.fsPath, f.start, f.end);
     var range = new vscode.Range(f.start - 1, 0, f.start - 1, 0);
     var arg = { uri: doc.uri.toString(), start: f.start, end: f.end, name: f.name };
+    var tour = tourOf(c, doc, f);
+    if (tour) {
+      lenses.push(new vscode.CodeLens(range, { title: "$(play-circle) Start tour", command: "testlens.startTour", arguments: [{ test: tour }],
+        tooltip: "Run this test under the debugger, stopping at each step of its tour, with the step's explanation in the Tour view" }));
+    }
     var failing = tests.filter(function (t) { return t.test.outcome === "failed"; }).length;
     var examples = tests.filter(function (t) { return store.isExample(t.test, doctests); }).length;
     var title = tests.length
@@ -379,8 +392,37 @@ function shortId(id) {
   return parts.slice(1).join("::") || id;
 }
 
-var BUTTONS = null;
-function buttons() {
+/* The node id of a test function that takes the `tour` fixture, or null. */
+function tourOf(c, doc, f) {
+  if (!c.adapter.tourConfig || !/^test/.test(f.name) || !c.index) return null;
+  var header = [];
+  for (var l = f.start; l <= Math.min(f.end, f.start + 12); l++) header.push(doc.lineAt(l - 1).text);
+  var m = /def\s+\w+\s*\(([^)]*)\)/.exec(header.join(" "));
+  return m && c.adapter.tourParam.test(m[1]) ? c.adapter.testId(c.index, store.real(doc.uri.fsPath), f.name, f.container) : null;
+}
+
+/* Start a tour: arg is {test: node id} (from the CodeLens or the picker). */
+async function startTour(arg) {
+  var test = arg && (arg.test || (typeof arg === "string" ? arg : null));
+  var ed = vscode.window.activeTextEditor;
+  var c = ed && contextFor(ed.document);
+  if (!c) {
+    var folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+    if (!folder) return null;
+    c = { adapter: adapters.all[0], folder: folder, index: theStore.get(folder.uri.fsPath, adapters.all[0].id) };
+  }
+  if (!c.adapter.tourConfig) { vscode.window.showWarningMessage("TestLens cannot run tours of " + c.adapter.label + " tests yet."); return null; }
+  var index = await needIndex(c, ed && ed.document);
+  if (!index || !test) return null;
+  if (ed && ed.document.isDirty) await ed.document.save();
+  log.appendLine("\n== tour " + test);
+  return tourView.start({ adapter: c.adapter, folder: c.folder, index: index, test: test });
+}
+
+var BUTTONS = null, TOUR_BUTTON = null;
+function buttons(t) {
+  if (!TOUR_BUTTON) TOUR_BUTTON = { iconPath: new vscode.ThemeIcon("play-circle"), tooltip: "Start this test's tour", act: "tour" };
+  if (t && t.tour) return [TOUR_BUTTON].concat(buttons());
   if (!BUTTONS) {
     BUTTONS = [
       { iconPath: new vscode.ThemeIcon("debug-alt"), tooltip: "Debug: stop at the first line of this code the test runs", act: "debug" },
@@ -418,7 +460,7 @@ async function testsHere(arg) {
     return {
       label: outcomeIcon(t.test.outcome) + " " + shortId(t.test.id),
       description: t.lines.length + " of " + reached + " lines run here · " + Math.round(t.test.duration * 1000) + " ms",
-      detail: t.test.id, id: t.test.id, buttons: buttons()
+      detail: t.test.id, id: t.test.id, buttons: buttons(t.test)
     };
   }
   var items = [{ label: "$(pulse) Trace all " + tests.length, description: "run them recording every call of this code", all: true }];
@@ -439,6 +481,7 @@ async function testsHere(arg) {
     qp.hide();
     if (e.button.act === "debug") debugTest(ctx, e.item.id);
     else if (e.button.act === "run") runTests(ctx, [e.item.id]);
+    else if (e.button.act === "tour") startTour({ test: e.item.id });
     else gotoTest(ctx, e.item.id);
   });
   qp.onDidAccept(function () {

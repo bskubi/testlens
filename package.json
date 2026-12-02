@@ -28,7 +28,11 @@
     "onCommand:testlens.reindexHere",
     "onCommand:testlens.reindexFile",
     "onCommand:testlens.whatItCalls",
-    "onCommand:testlens.showLog"
+    "onCommand:testlens.showLog",
+    "onCommand:testlens.startTour",
+    "onCommand:testlens.tourNext",
+    "onCommand:testlens.tourStop",
+    "onView:testlens.tour"
   ],
   "contributes": {
     "commands": [
@@ -87,6 +91,18 @@
       {
         "command": "testlens.showLog",
         "title": "TestLens: Show the log"
+      },
+      {
+        "command": "testlens.startTour",
+        "title": "TestLens: Start the tour of this test"
+      },
+      {
+        "command": "testlens.tourNext",
+        "title": "TestLens: Next step of the tour"
+      },
+      {
+        "command": "testlens.tourStop",
+        "title": "TestLens: Stop the tour"
       }
     ],
     "keybindings": [
@@ -254,6 +270,24 @@
           "description": "Debugging steps through this project's code only, not into libraries or pytest's own code (false: into everything)."
         }
       }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "testlens",
+          "title": "TestLens",
+          "icon": "media/tour.svg"
+        }
+      ]
+    },
+    "views": {
+      "testlens": [
+        {
+          "type": "webview",
+          "id": "testlens.tour",
+          "name": "Tour"
+        }
+      ]
     }
   }
 }

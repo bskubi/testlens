@@ -22,6 +22,9 @@ def fix_path() -> None:
     sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != here]
     sys.path.insert(0, os.getcwd())
     sys.path.append(here)
+    tours = os.path.join(here, "..", "..", "..", "python")      # the testlens_tour package, if not installed
+    if os.path.isdir(tours):
+        sys.path.append(os.path.realpath(tours))
     for p in reversed([p for p in os.environ.get("TESTLENS_PATH", "").split(os.pathsep) if p]):
         if p not in sys.path:
             sys.path.insert(1, p)
@@ -56,11 +59,16 @@ def write_json(path: str, data: object) -> None:
 
 class _Markers:
     """Registers the `example` marker for TestLens's own runs, so a project using --strict-markers does not fail on
-    it before registering it in its own configuration (README.md says how)."""
+    it before registering it in its own configuration (README.md says how); and loads the tour plugin (the `tour`
+    fixture) if the project's conftest.py did not."""
 
     def pytest_configure(self, config) -> None:
         config.addinivalue_line("markers", "example: an illustrative test, written to show a reader how the code works "
                                            "(TestLens lists these first)")
+        try:                                                     # the `tour` fixture, if the project did not load it
+            config.pluginmanager.import_plugin("testlens_tour")
+        except ImportError:
+            pass
 
 
 MARKERS = _Markers()

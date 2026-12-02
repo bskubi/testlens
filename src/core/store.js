@@ -1,7 +1,7 @@
 /* The indexes (which tests run which lines), one per workspace folder and adapter, as the adapters write them:
 
      {"version": 1, "adapter", "root", "rundir", "created": unix seconds, "exit", "branches": true if it has arcs,
-      "tests": [{"id", "outcome": "passed" | "failed" | "skipped", "duration", "example"?: true, "doctest"?: true}],
+      "tests": [{"id", "outcome": "passed" | "failed" | "skipped", "duration", "example"?: true, "doctest"?: true, "tour"?: true}],
       "files": {absolute real path: {"sha1": of the file when indexed, "lines": {"12": [test index, ...]},
                                      "arcs": {"12>14": [test index, ...]}}}}
 
@@ -69,6 +69,7 @@ function merge(old, part) {
   function flags(to, t) {
     if (t.example) to.example = true; else delete to.example;
     if (t.doctest) to.doctest = true; else delete to.doctest;
+    if (t.tour) to.tour = true; else delete to.tour;
     return to;
   }
   function add(t) { at[t.id] = tests.length; tests.push(flags({ id: t.id, outcome: t.outcome, duration: t.duration }, t)); }

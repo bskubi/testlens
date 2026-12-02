@@ -13,7 +13,8 @@ out). The index (the format every TestLens adapter writes; see README.md):
     {"version": 1, "adapter": "python", "root": ROOT, "rundir": pytest's rootdir, "created": unix time,
      "exit": pytest's exit code, "branches": true,
      "tests": [{"id": node id, "outcome": "passed" | "failed" | "skipped", "duration": seconds,
-                "example": true if marked @pytest.mark.example, "doctest": true if a doctest}, ...],
+                "example": true if marked @pytest.mark.example, "doctest": true if a doctest,
+                "tour": true if it takes the tour fixture}, ...],
      "files": {absolute path: {"sha1": of the file when indexed, "lines": {"12": [test index, ...], ...},
                                "arcs": {"12>14": [test index, ...], "12>-4": [...], ...}}}}
 
@@ -99,6 +100,8 @@ def main() -> int:
                 t["example"] = True
             if is_doctest(item):
                 t["doctest"] = True
+            if "tour" in getattr(item, "fixturenames", ()):
+                t["tour"] = True
             cov.switch_context(item.nodeid)
             yield
             cov.switch_context("")

@@ -6,6 +6,7 @@ var fs = require("fs"), path = require("path");
 
 function make(opts) {
   var rec = { commands: {}, context: {}, messages: [], picks: [], panels: [], terminals: [], debug: [], lenses: [], hovers: [], progress: [],
+    sessions: [], trackerFactories: [], stoppedSessions: [], viewProviders: {}, focused: [],
     opened: [], external: [], statusMessages: [] };
   var defs = opts.definitions || {};                     /* word -> {file, line (1-based)}: what "go to definition" finds */
   var answers = opts.answers || {};
@@ -171,6 +172,7 @@ function make(opts) {
         rec.progress.push(o.title);
         return fn({ report: function () {} }, { isCancellationRequested: false, onCancellationRequested: function () { return disposable(); } });
       },
+      registerWebviewViewProvider: function (id, provider) { rec.viewProviders[id] = provider; return disposable(); },
       createQuickPick: function () {
         var acc = [], btn = [], hide = [], active = [];
         var qp = {
@@ -217,6 +219,7 @@ function make(opts) {
         }
         if (name === "simpleBrowser.api.open") { rec.opened.push(args[0].toString()); return Promise.resolve(); }
         if (rec.commands[name]) return Promise.resolve(rec.commands[name].apply(null, args));
+        if (/\.focus$/.test(name)) { rec.focused.push(name); return Promise.resolve(); }     /* a view's focus command */
         throw new Error("stub: no command " + name);
       }
     },
@@ -229,7 +232,22 @@ function make(opts) {
       breakpoints: [],
       addBreakpoints: function (bs) { vscode.debug.breakpoints = vscode.debug.breakpoints.concat(bs); },
       removeBreakpoints: function (bs) { vscode.debug.breakpoints = vscode.debug.breakpoints.filter(function (b) { return bs.indexOf(b) < 0; }); },
-      startDebugging: function (f, config) { rec.debug.push(config); return Promise.resolve(true); },
+      startDebugging: function (f, config) {
+        rec.debug.push(config);
+        var session = { id: "s" + rec.sessions.length, name: config.name, configuration: config, requests: [],
+          customRequest: function (cmd, args) { session.requests.push([cmd, args]); return Promise.resolve({}); } };
+        var trackers = rec.trackerFactories.map(function (f) { return f.createDebugAdapterTracker(session); }).filter(Boolean);
+        rec.sessions.push({ session: session, trackers: trackers });
+        return Promise.resolve(true);
+      },
+      stopDebugging: function (session) {
+        rec.stoppedSessions.push(session);
+        rec.sessions.forEach(function (x) {
+          if (x.session === session) x.trackers.forEach(function (t) { t.onDidSendMessage({ type: "event", event: "terminated" }); });
+        });
+        return Promise.resolve();
+      },
+      registerDebugAdapterTrackerFactory: function (type, f) { rec.trackerFactories.push(f); return disposable(); },
       onDidTerminateDebugSession: listener(terminate)
     },
     extensions: { getExtension: function (id) {                /* opts.extensions: {id: exports}, as installed */
@@ -250,6 +268,16 @@ function make(opts) {
     },
     select: function (e, a, b) { e.selection = { isEmpty: false, active: new Position(b - 1, 0), start: new Position(a - 1, 0), end: new Position(b - 1, 99) }; },
     terminate: function (config) { terminate.forEach(function (f) { f({ name: config.name }); }); },
+    /* the debug adapter sends a message to the trackers of the latest session */
+    dap: function (msg) { var x = rec.sessions[rec.sessions.length - 1]; x.trackers.forEach(function (t) { t.onDidSendMessage(msg); }); },
+    /* VS Code shows a webview view: resolve it, recording what it is sent */
+    showView: function (id) {
+      var recv = [];
+      var v = { posted: [], webview: { options: {}, html: "", postMessage: function (m) { v.posted.push(m); return Promise.resolve(true); },
+        onDidReceiveMessage: listener(recv) }, send: function (m) { recv.forEach(function (f) { f(m); }); } };
+      rec.viewProviders[id].resolveWebviewView(v);
+      return v;
+    },
     edit: function (d) { changeDoc.forEach(function (f) { f({ document: d, contentChanges: [{}] }); }); }
   };
 }
