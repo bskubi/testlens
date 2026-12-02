@@ -2,7 +2,7 @@
   "name": "testlens",
   "displayName": "TestLens",
   "description": "Which tests run the code you are reading; run, debug or trace one of them there, read its calls as worked examples beside the code, open the documentation of what it uses for the installed versions, and type hints proposed from what the tests pass it.",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "publisher": "local",
   "license": "UNLICENSED",
   "engines": {
